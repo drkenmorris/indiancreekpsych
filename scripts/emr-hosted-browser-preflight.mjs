@@ -768,11 +768,19 @@ function verifyCseqAssignment(a,f,now=Date.now()){
   assert.ok(Number.isFinite(Date.parse(a.expires_at))&&Date.parse(a.expires_at)>now);
   assert.equal(Date.parse(a.expires_at)-Date.parse(a.sent_at),14*86400000);
 }
+// Check actual deployed confidentiality and ensure the acceptance environment
+// cannot send invitations. Fetch cache mode alone is not a response header.
+function verifyHostedAssignmentBoundary(receipt,expectedStatus){
+  assert.equal(receipt?.status,expectedStatus,'Unexpected assignment authorization receipt');
+  const directives=(receipt?.cacheControl??'').toLowerCase().split(',').map(v=>v.trim()).sort();
+  assert.deepEqual(directives,['no-store','private'],'Assignment response must be private/no-store');
+  if(expectedStatus===200)assert.equal(receipt.deliveryReady,false,'Fictional acceptance must not have live invitation delivery enabled');
+}
 async function exerciseHostedCseq({page,context,newRoutedContext,origin,database,e,fixture:f}){
   const listPath='/api/admin/test-assignments?patient='+f.chart;
   const adminAssignment=async()=>{
-    const result=await page.evaluate(async p=>{const r=await fetch(p,{cache:'no-store',redirect:'error'});return {status:r.status,body:await r.json()};},listPath);
-    assert.equal(result.status,200);
+    const result=await page.evaluate(async p=>{const r=await fetch(p,{cache:'no-store',redirect:'error'});return {status:r.status,cacheControl:r.headers.get('cache-control'),body:await r.json()};},listPath);
+    verifyHostedAssignmentBoundary({status:result.status,cacheControl:result.cacheControl,deliveryReady:result.body?.deliveryReady},200);
     assert.ok(Array.isArray(result.body.assignments));
     const rows=result.body.assignments.filter(a=>a.id===f.id);
     assert.equal(rows.length,1);
@@ -1081,6 +1089,15 @@ if(process.argv.includes('--self-test')) {
   assert.doesNotThrow(()=>verifyCseqAssignment(a,cseq,now));
   for(const [key,value] of [['id',cseq.chart],['patient_id',cseq.id],['recipient_email','wrong@example.com'],['test_key','asq'],['connected_source_hash','b'.repeat(64)],['status','draft'],['sent_at','invalid'],['expires_at','2026-11-27T11:00:00Z']])assert.throws(()=>verifyCseqAssignment({...a,[key]:value},cseq,now));
   console.log('16 hosted existing CSEQ fixture and invitation guards passed; no hosted requests performed.');
+  const confidential={status:200,cacheControl:'private, no-store',deliveryReady:false};
+  assert.doesNotThrow(()=>verifyHostedAssignmentBoundary(confidential,200));
+  assert.doesNotThrow(()=>verifyHostedAssignmentBoundary({status:403,cacheControl:'NO-STORE, private'},403));
+  for(const cacheControl of [null,'public, max-age=0, must-revalidate','private','no-store','private, no-store, public'])
+    assert.throws(()=>verifyHostedAssignmentBoundary({...confidential,cacheControl},200));
+  for(const deliveryReady of [true,undefined,null])
+    assert.throws(()=>verifyHostedAssignmentBoundary({...confidential,deliveryReady},200));
+  assert.throws(()=>verifyHostedAssignmentBoundary(confidential,403));
+  console.log('11 hosted assignment cache, authorization and delivery isolation guards passed; no hosted requests performed.');
   const fullPlan={writeFixture:{},originalWrite:true,patientFixture:{},sourceFixture:cseqRecipient,recurringFixture:linkedBooking,cseqFixture:cseq};
   assert.doesNotThrow(()=>verifyFullHostedPlan(fullPlan));
   for(const key of ['writeFixture','originalWrite','patientFixture','sourceFixture','recurringFixture','cseqFixture'])
@@ -1138,18 +1155,32 @@ if(process.argv.includes('--self-test')) {
     const bps='/api/emr/bps-intake?patient='+e.EMR_ACCEPTANCE_CHART_ID;
     const readStatus=()=>page.evaluate(async path=>(await fetch(path,{cache:'no-store',redirect:'error'})).status,bps);
     assert.equal(await readStatus(),403,'Anonymous BPS access must be denied');
+    const assignmentPath='/api/admin/test-assignments?patient='+e.EMR_ACCEPTANCE_CHART_ID;
+    const readAssignmentBoundary=()=>page.evaluate(async path=>{
+      const response=await fetch(path,{cache:'no-store',redirect:'error'});
+      const body=await response.json();
+      return {status:response.status,cacheControl:response.headers.get('cache-control'),deliveryReady:body?.deliveryReady};
+    },assignmentPath);
+    if(cseqFixture)verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
     stage='fictional password sign-in and AAL1 denial';
     await page.getByLabel('Email',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL);
     await page.getByLabel('Password',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_PASSWORD);
     await page.getByRole('button',{name:'Sign in',exact:true}).click();
     await page.waitForURL(u=>u.origin===origin&&u.pathname==='/account/security');
     assert.equal(await readStatus(),403,'AAL1 clinical access must be denied');
+    if(cseqFixture)verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
     stage='fictional TOTP and scheduler entry';
     await page.getByRole('button',{name:'Verify with '+(e.EMR_ACCEPTANCE_TOTP_FACTOR_NAME||'Fictional acceptance TOTP'),exact:true}).click();
     await page.getByLabel('Six-digit authenticator code').fill(totp(e.EMR_ACCEPTANCE_TOTP_SECRET));
     await page.getByRole('button',{name:'Verify and continue'}).click();
     await page.waitForURL(u=>u.origin===origin&&u.pathname==='/appointments');
     await page.getByRole('heading',{name:'Appointment administration'}).waitFor();
+    // Verify confidentiality and live delivery disabled before any clinical,
+    // booking or recipient fixture mutation in a full hosted run.
+    if(cseqFixture){
+      stage='AAL2 assignment confidentiality and disabled invitation delivery';
+      verifyHostedAssignmentBoundary(await readAssignmentBoundary(),200);
+    }
     if(sourceFixture){
       stage='fresh linked fictional source precondition';
       const absent=await page.evaluate(async path=>{const r=await fetch(path,{cache:'no-store',redirect:'error'});return {status:r.status,body:await r.json()};},bps);

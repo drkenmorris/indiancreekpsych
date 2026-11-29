@@ -22,6 +22,10 @@ function config(e) {
   assert.equal(ref,e.EMR_ACCEPTANCE_APPROVED_PROJECT_REF);
   assert.match(e.EMR_ACCEPTANCE_DEPLOYMENT_ID,/^dpl_[a-zA-Z0-9]+$/);
   assert.match(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,/^emr-acceptance-[a-z0-9-]+@example\.com$/);
+  assert.match(e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,'Exact fictional clinician Auth account required');
+  for(const id of [e.EMR_ACCEPTANCE_CHART_ID,e.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID,e.EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID]) {
+    assert.ok(!id || id.toLowerCase()!==e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,'Clinician must be separate from chart and patient fixtures');
+  }
   assert.ok(e.EMR_ACCEPTANCE_CLINICIAN_PASSWORD && e.EMR_ACCEPTANCE_TOTP_SECRET);
   assert.ok(/^[A-Z2-7]+=*$/i.test(e.EMR_ACCEPTANCE_TOTP_SECRET),'Invalid fixture TOTP secret');
   assert.ok(/^[a-f0-9]{40}$/.test(e.EMR_ACCEPTANCE_EXPECTED_SHA),'Expected immutable Git SHA required');
@@ -100,6 +104,16 @@ function patientIsolationConfig(e) {
   assert.notEqual(account,e.EMR_ACCEPTANCE_CHART_ID.toLowerCase(),'Auth account must not be the central chart ID');
   assert.notEqual(source,e.EMR_ACCEPTANCE_CHART_ID.toLowerCase(),'Linked source account must not be the central chart ID');
   return {email:e.EMR_ACCEPTANCE_PATIENT_EMAIL,password:e.EMR_ACCEPTANCE_PATIENT_PASSWORD,account,source};
+}
+// Bind the password exchange to the approved database and exact fictional clinician,
+// not just a subsequent successful administrator screen.
+function verifyClinicianAuth(session,e,expectedAal) {
+  assert.ok(session?.user?.id===e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID && session.user.email===e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,'Unexpected fictional clinician Auth identity');
+  assert.ok(typeof session.access_token==='string','Clinician access token missing');
+  let claims;
+  try { claims=JSON.parse(Buffer.from(session.access_token.split('.')[1],'base64url').toString('utf8')); }
+  catch { throw new Error('Invalid clinician access token receipt'); }
+  assert.ok(claims?.sub===e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID && claims.aal===expectedAal && claims.iss===new URL(e.EMR_ACCEPTANCE_SUPABASE_URL).origin+'/auth/v1','Unexpected clinician assurance, subject or issuer');
 }
 function verifyPatientAuth(user,fixture) {
   assert.equal(user?.id,fixture.account,'Authenticated patient must match the exact separate fictional account');
@@ -938,7 +952,7 @@ function verifyFullHostedPlan({writeFixture,originalWrite,patientFixture,sourceF
 
 if(process.argv.includes('--self-test')) {
   const ref='abcdefghijklmnopqrst';
-  const e={EMR_ACCEPTANCE_ORIGIN:'https://indiancreekpsych-fixture-ken-morris-projects.vercel.app',EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co',EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_DEPLOYMENT_ID:'dpl_fixture',EMR_ACCEPTANCE_EXPECTED_SHA:'a'.repeat(40),EMR_ACCEPTANCE_CLINICIAN_EMAIL:'emr-acceptance-fictional@example.com',EMR_ACCEPTANCE_CLINICIAN_PASSWORD:'fixture',EMR_ACCEPTANCE_TOTP_SECRET:'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',EMR_ACCEPTANCE_CHART_ID:'00000000-0000-4000-8000-000000000001',EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION:'2',EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION:'fixture-v1',EMR_ACCEPTANCE_EXPECTED_REVIEWED:'false'};
+  const e={EMR_ACCEPTANCE_ORIGIN:'https://indiancreekpsych-fixture-ken-morris-projects.vercel.app',EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co',EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_DEPLOYMENT_ID:'dpl_fixture',EMR_ACCEPTANCE_EXPECTED_SHA:'a'.repeat(40),EMR_ACCEPTANCE_CLINICIAN_EMAIL:'emr-acceptance-fictional@example.com',EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID:'00000000-0000-4000-8000-000000000004',EMR_ACCEPTANCE_CLINICIAN_PASSWORD:'fixture',EMR_ACCEPTANCE_TOTP_SECRET:'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',EMR_ACCEPTANCE_CHART_ID:'00000000-0000-4000-8000-000000000001',EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION:'2',EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION:'fixture-v1',EMR_ACCEPTANCE_EXPECTED_REVIEWED:'false'};
   assert.doesNotThrow(()=>config(e));
   for(const ref of excluded) assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co'}));
   for(const target of ['https://www.indiancreekpsych.com','https://indiancreekpsych-fixture-ken-morris-projects.vercel.app/path','http://indiancreekpsych-fixture-ken-morris-projects.vercel.app','https://indiancreekpsych-fixture-ken-morris-projects.vercel.app.evil.test']) assert.throws(()=>config({...e,EMR_ACCEPTANCE_ORIGIN:target}));
@@ -947,6 +961,15 @@ if(process.argv.includes('--self-test')) {
   assert.throws(()=>config({...e,EMR_ACCEPTANCE_TOTP_SECRET:'bad!'}));
   assert.equal(totp(e.EMR_ACCEPTANCE_TOTP_SECRET,59000),'287082');
   console.log('15 hosted preflight guard/TOTP checks passed; no hosted requests performed.');
+  for(const id of [undefined,'not-a-uuid',e.EMR_ACCEPTANCE_CHART_ID]) assert.throws(()=>config({...e,EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID:id}));
+  for(const key of ['EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID','EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID']) assert.throws(()=>config({...e,[key]:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID}));
+  const clinicianReceipt=(overrides={},userOverrides={})=>({user:{id:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,email:e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,...userOverrides},access_token:'e30.'+Buffer.from(JSON.stringify({sub:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,aal:'aal1',iss:e.EMR_ACCEPTANCE_SUPABASE_URL+'/auth/v1',...overrides})).toString('base64url')+'.fictional'});
+  assert.doesNotThrow(()=>verifyClinicianAuth(clinicianReceipt(),e,'aal1'));
+  assert.doesNotThrow(()=>verifyClinicianAuth(clinicianReceipt({aal:'aal2'}),e,'aal2'));
+  for(const patch of [{sub:'wrong'},{aal:'aal2'},{iss:'https://wrong.example/auth/v1'}]) assert.throws(()=>verifyClinicianAuth(clinicianReceipt(patch),e,'aal1'));
+  for(const patch of [{id:'wrong'},{email:'wrong@example.com'}]) assert.throws(()=>verifyClinicianAuth(clinicianReceipt({},patch),e,'aal1'));
+  assert.throws(()=>verifyClinicianAuth({...clinicianReceipt(),access_token:'invalid'},e,'aal1'));
+  console.log('13 fictional clinician identity and assurance receipt checks passed; no hosted requests performed.');
   const summary={patientId:e.EMR_ACCEPTANCE_CHART_ID,source:{status:'submitted',version:2,submittedAt:'2026-01-01T00:01:00Z',updatedAt:'2026-01-01T00:00:00Z',questionnairePacketVersion:'fixture-v1'},currentVersionReviewed:false};
   assert.doesNotThrow(()=>verifySubmittedSummary(summary,e.EMR_ACCEPTANCE_CHART_ID,2,e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,false));
   assert.throws(()=>verifySubmittedSummary({...summary,patientId:'wrong-chart'},e.EMR_ACCEPTANCE_CHART_ID,2,e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,false));
@@ -1222,14 +1245,27 @@ if(process.argv.includes('--self-test')) {
     stage='fictional password sign-in and AAL1 denial';
     await page.getByLabel('Email',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL);
     await page.getByLabel('Password',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_PASSWORD);
-    await page.getByRole('button',{name:'Sign in',exact:true}).click();
+    const [clinicianAuth]=await Promise.all([
+      page.waitForResponse(r=>{const u=new URL(r.url());return u.origin===database&&u.pathname==='/auth/v1/token'&&u.searchParams.get('grant_type')==='password'&&r.request().method()==='POST';}),
+      page.getByRole('button',{name:'Sign in',exact:true}).click()
+    ]);
+    assert.equal(clinicianAuth.status(),200,'Fictional clinician password exchange failed');
+    verifyClinicianAuth(await clinicianAuth.json(),e,'aal1');
     await page.waitForURL(u=>u.origin===origin&&u.pathname==='/account/security');
     await verifyBpsRead(403);
     if(cseqFixture)verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
     stage='fictional TOTP and scheduler entry';
     await page.getByRole('button',{name:'Verify with '+(e.EMR_ACCEPTANCE_TOTP_FACTOR_NAME||'Fictional acceptance TOTP'),exact:true}).click();
     await page.getByLabel('Six-digit authenticator code').fill(totp(e.EMR_ACCEPTANCE_TOTP_SECRET));
-    await page.getByRole('button',{name:'Verify and continue'}).click();
+    const [clinicianMfa]=await Promise.all([
+      page.waitForResponse(r=>{const u=new URL(r.url());return u.origin===database&&/^\/auth\/v1\/factors\/[^/]+\/verify$/.test(u.pathname)&&r.request().method()==='POST';}),
+      page.getByRole('button',{name:'Verify and continue'}).click()
+    ]);
+    assert.equal(clinicianMfa.status(),200,'Fictional clinician TOTP exchange failed');
+    // Supabase MFA verify may omit the user object. The access token must still
+    // identify the exact clinician; the password exchange already verified email.
+    const mfaReceipt=await clinicianMfa.json();
+    verifyClinicianAuth({...mfaReceipt,user:mfaReceipt.user??{id:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,email:e.EMR_ACCEPTANCE_CLINICIAN_EMAIL}},e,'aal2');
     await page.waitForURL(u=>u.origin===origin&&u.pathname==='/appointments');
     await page.getByRole('heading',{name:'Appointment administration'}).waitFor();
     // Verify confidentiality and live delivery disabled before any clinical,

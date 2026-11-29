@@ -768,6 +768,13 @@ function verifyCseqAssignment(a,f,now=Date.now()){
   assert.ok(Number.isFinite(Date.parse(a.expires_at))&&Date.parse(a.expires_at)>now);
   assert.equal(Date.parse(a.expires_at)-Date.parse(a.sent_at),14*86400000);
 }
+// Every BPS receipt (including denial and fresh-chart absence) must be
+// non-cacheable. Do not accept contradictory directives such as public.
+function verifyHostedBpsBoundary(receipt,expectedStatus){
+  assert.equal(receipt?.status,expectedStatus,'Unexpected BPS authorization or persistence receipt');
+  const directives=(receipt?.cacheControl??'').toLowerCase().split(',').map(v=>v.trim()).sort();
+  assert.deepEqual(directives,['no-store','private'],'BPS response must be private/no-store');
+}
 // Check actual deployed confidentiality and ensure the acceptance environment
 // cannot send invitations. Fetch cache mode alone is not a response header.
 function verifyHostedAssignmentBoundary(receipt,expectedStatus){
@@ -1098,6 +1105,15 @@ if(process.argv.includes('--self-test')) {
     assert.throws(()=>verifyHostedAssignmentBoundary({...confidential,deliveryReady},200));
   assert.throws(()=>verifyHostedAssignmentBoundary(confidential,403));
   console.log('11 hosted assignment cache, authorization and delivery isolation guards passed; no hosted requests performed.');
+  for(const status of [200,201,403,404]){
+    assert.doesNotThrow(()=>verifyHostedBpsBoundary({status,cacheControl:'NO-STORE, private'},status));
+    assert.throws(()=>verifyHostedBpsBoundary({status,cacheControl:'private, no-store, public'},status));
+    assert.throws(()=>verifyHostedBpsBoundary({status,cacheControl:'private'},status));
+    assert.throws(()=>verifyHostedBpsBoundary({status,cacheControl:'no-store'},status));
+    assert.throws(()=>verifyHostedBpsBoundary({status,cacheControl:null},status));
+  }
+  assert.throws(()=>verifyHostedBpsBoundary({status:200,cacheControl:'private, no-store'},403));
+  console.log('21 hosted BPS confidentiality and authorization guards passed; no hosted requests performed.');
   const fullPlan={writeFixture:{},originalWrite:true,patientFixture:{},sourceFixture:cseqRecipient,recurringFixture:linkedBooking,cseqFixture:cseq};
   assert.doesNotThrow(()=>verifyFullHostedPlan(fullPlan));
   for(const key of ['writeFixture','originalWrite','patientFixture','sourceFixture','recurringFixture','cseqFixture'])
@@ -1153,8 +1169,15 @@ if(process.argv.includes('--self-test')) {
     assert.equal(await page.locator('html').getAttribute('data-dpl-id'),e.EMR_ACCEPTANCE_DEPLOYMENT_ID,'Wrong preview deployment');
     // APIRequestContext bypasses browser routes; use in-page same-origin GETs.
     const bps='/api/emr/bps-intake?patient='+e.EMR_ACCEPTANCE_CHART_ID;
-    const readStatus=()=>page.evaluate(async path=>(await fetch(path,{cache:'no-store',redirect:'error'})).status,bps);
-    assert.equal(await readStatus(),403,'Anonymous BPS access must be denied');
+    const readBoundary=path=>page.evaluate(async p=>{
+      const r=await fetch(p,{cache:'no-store',redirect:'error'});
+      return {status:r.status,cacheControl:r.headers.get('cache-control')};
+    },path);
+    const verifyBpsRead=async expected=>{
+      verifyHostedBpsBoundary(await readBoundary(bps),expected);
+      verifyHostedBpsBoundary(await readBoundary(bps+'&summary=1'),expected);
+    };
+    await verifyBpsRead(403);
     const assignmentPath='/api/admin/test-assignments?patient='+e.EMR_ACCEPTANCE_CHART_ID;
     const readAssignmentBoundary=()=>page.evaluate(async path=>{
       const response=await fetch(path,{cache:'no-store',redirect:'error'});
@@ -1167,7 +1190,7 @@ if(process.argv.includes('--self-test')) {
     await page.getByLabel('Password',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_PASSWORD);
     await page.getByRole('button',{name:'Sign in',exact:true}).click();
     await page.waitForURL(u=>u.origin===origin&&u.pathname==='/account/security');
-    assert.equal(await readStatus(),403,'AAL1 clinical access must be denied');
+    await verifyBpsRead(403);
     if(cseqFixture)verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
     stage='fictional TOTP and scheduler entry';
     await page.getByRole('button',{name:'Verify with '+(e.EMR_ACCEPTANCE_TOTP_FACTOR_NAME||'Fictional acceptance TOTP'),exact:true}).click();
@@ -1183,8 +1206,9 @@ if(process.argv.includes('--self-test')) {
     }
     if(sourceFixture){
       stage='fresh linked fictional source precondition';
-      const absent=await page.evaluate(async path=>{const r=await fetch(path,{cache:'no-store',redirect:'error'});return {status:r.status,body:await r.json()};},bps);
-      assert.equal(absent.status,404,'Source submission requires a fresh linked chart without intake');
+      await verifyBpsRead(404);
+      const absent=await page.evaluate(async path=>{const r=await fetch(path,{cache:'no-store',redirect:'error'});return {status:r.status,cacheControl:r.headers.get('cache-control'),body:await r.json()};},bps);
+      verifyHostedBpsBoundary(absent,404);
       assert.deepEqual(absent.body,{error:'No linked patient intake found.'});
       const sourceContext=await newRoutedContext();
       try{
@@ -1235,15 +1259,13 @@ if(process.argv.includes('--self-test')) {
         await submitHostedSource({patientPage,fixture:sourceFixture,readPatient,verifyPage,verifyLinkedDraft});
       }finally{await sourceContext.close();}
     }
-    assert.equal(await readStatus(),200,'AAL2 fixture chart read must succeed');
+    await verifyBpsRead(200);
     stage='metadata-only fixture identity and submission receipt';
     const receipt=await page.evaluate(async path=>{
       const response=await fetch(path+'&summary=1',{cache:'no-store',redirect:'error'});
       return {status:response.status,cacheControl:response.headers.get('cache-control'),body:await response.json()};
     },bps);
-    assert.equal(receipt.status,200,'Protected fixture summary unavailable');
-    assert.match(receipt.cacheControl??'',/\bprivate\b/i);
-    assert.match(receipt.cacheControl??'',/\bno-store\b/i);
+    verifyHostedBpsBoundary(receipt,200);
     verifySubmittedSummary(receipt.body,e.EMR_ACCEPTANCE_CHART_ID,Number(e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION),e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,e.EMR_ACCEPTANCE_EXPECTED_REVIEWED==='true');
     stage='read-only linked BPS rendering';
     const review=await page.goto(origin+'/emr/bps-intake?patient='+e.EMR_ACCEPTANCE_CHART_ID);
@@ -1321,9 +1343,7 @@ if(process.argv.includes('--self-test')) {
           return [await status(path),await status(path+'&summary=1')];
         },bps);
         for(const r of denied){
-          assert.equal(r.status,403,'Authenticated patient must not access clinician source or receipt');
-          assert.match(r.cache??'',/\bprivate\b/i);
-          assert.match(r.cache??'',/\bno-store\b/i);
+          verifyHostedBpsBoundary({status:r.status,cacheControl:r.cache},403);
         }
         const blocked=await other.goto(origin+'/emr/bps-intake?patient='+e.EMR_ACCEPTANCE_CHART_ID);
         assert.equal(blocked.status(),200,'Patient denial must render the actual account page, not an error');
@@ -1334,7 +1354,7 @@ if(process.argv.includes('--self-test')) {
         await other.goto(origin+'/patient/intake');
         await other.getByRole('tablist',{name:'Intake sections'}).waitFor({state:'visible'});
         assert.equal(await other.locator('html').getAttribute('data-dpl-id'),e.EMR_ACCEPTANCE_DEPLOYMENT_ID);
-        assert.equal(await readStatus(),200,'Independent clinician session must remain authorized');
+        await verifyBpsRead(200);
         console.log(label+': hosted patient isolation verified exact separate Auth identity, positive own intake row, cross-account RLS filtering, denied clinician chart and metadata, separate clinician session preserved.');
       }finally{await otherContext.close();}
     };
@@ -1349,9 +1369,7 @@ if(process.argv.includes('--self-test')) {
         return {status:r.status,cache:r.headers.get('cache-control'),body:await r.json()};
       },path);
       const before=await read(bps);
-      assert.equal(before.status,200);
-      assert.match(before.cache??'',/\bprivate\b/i);
-      assert.match(before.cache??'',/\bno-store\b/i);
+      verifyHostedBpsBoundary({status:before.status,cacheControl:before.cache},200);
       verifyFreshReviewFixture(before.body,e,writeFixture);
       await page.getByText('Submitted intake (immutable source)',{exact:true}).waitFor();
       await page.getByText(writeFixture.marker,{exact:true}).waitFor({state:'attached'});
@@ -1389,14 +1407,14 @@ if(process.argv.includes('--self-test')) {
       await page.getByRole('checkbox',{name:/I reviewed this intake/i}).check();
       assert.ok(await save.isEnabled());
       const [response]=await Promise.all([page.waitForResponse(r=>r.url()===origin+'/api/emr/bps-intake'&&r.request().method()==='POST'),save.click()]);
-      assert.equal(response.status(),201);
+      verifyHostedBpsBoundary({status:response.status(),cacheControl:response.headers()['cache-control']},201);
       const saved=await response.json();
       assert.equal(saved.saved,true);assert.equal(saved.unsigned,true);assert.equal(saved.diagnosisCreated,false);
       assert.match(saved.id,/^[a-f0-9-]{36}$/);
       await page.getByText('snapshot saved AND independently verified',{exact:false}).waitFor();
       stage='fictional review independent protected GET and browser reopen';
       const after=await read(bps);
-      assert.equal(after.status,200);
+      verifyHostedBpsBoundary({status:after.status,cacheControl:after.cache},200);
       assert.equal(after.body.patientId,e.EMR_ACCEPTANCE_CHART_ID.toLowerCase());
       assert.deepEqual(after.body.source,before.body.source,'Immutable source changed during review');
       assert.equal(after.body.reviews.length,1);
@@ -1409,7 +1427,7 @@ if(process.argv.includes('--self-test')) {
       assert.deepEqual(review.clinician_notes,{presenting:note,treatment:'',medical:'',safety:'',family:'',goals:'',limitations:''});
       assert.equal(review.clinical_answers.counseling_reason,writeFixture.marker);
       const summary=await read(bps+'&summary=1');
-      assert.equal(summary.status,200);
+      verifyHostedBpsBoundary({status:summary.status,cacheControl:summary.cache},200);
       verifySubmittedSummary(summary.body,e.EMR_ACCEPTANCE_CHART_ID,Number(e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION),e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,true);
       await page.reload();
       await page.getByText('Sections audited: 21/21',{exact:false}).waitFor();

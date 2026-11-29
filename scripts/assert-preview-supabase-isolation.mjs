@@ -21,12 +21,23 @@ function assertPreviewIsolation(env) {
   try { url = new URL(raw); } catch { throw new Error('Preview Supabase URL is invalid.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.port ||
       url.pathname !== '/' || url.search || url.hash ||
-      !/^[a-z0-9]+\.supabase\.co$/.test(url.hostname) || (url.hostname === productionHost || unrelatedHosts.has(url.hostname))) {
+      !/^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname) || (url.hostname === productionHost || unrelatedHosts.has(url.hostname))) {
     throw new Error('Preview must target a distinct hosted Supabase project.');
   }
+  // NEXT_PUBLIC variables are embedded in browser bundles. Never accept a
+  // service-role/secret key here. Legacy anon JWTs must also match the URL ref.
+  if (key !== key.trim()) throw new Error('Preview public key has surrounding whitespace.');
+  if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) return;
+  if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key)) {
+    let claims;
+    try { claims = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8')); }
+    catch { throw new Error('Preview requires a Supabase publishable or legacy anon key.'); }
+    if (claims?.role === 'anon' && claims?.ref === url.hostname.split('.')[0]) return;
+  }
+  throw new Error('Preview requires a Supabase publishable or matching legacy anon key.');
 }
 // Pure checks; never contact a database or expose a key in build output.
-const valid = { VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: 'https://isolatedfixture.supabase.co', NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'fictional-test-key' };
+const valid = { VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: 'https://isolatedfixture00000.supabase.co', NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fictional_test_key' };
 assert.doesNotThrow(() => assertPreviewIsolation(valid));
 assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: '' }));
 assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '' }));
@@ -36,9 +47,20 @@ for (const host of unrelatedHosts) {
 }
 assert.doesNotThrow(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: 'https://aibusnrivvutadigoisb.supabase.co' }));
 assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: 'https://example.com' }));
-assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: 'http://isolatedfixture.supabase.co' }));
-assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: 'https://isolatedfixture.supabase.co/other' }));
+assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: 'http://isolatedfixture00000.supabase.co' }));
+assert.throws(() => assertPreviewIsolation({ ...valid, NEXT_PUBLIC_SUPABASE_URL: 'https://isolatedfixture00000.supabase.co/other' }));
+// Synthetic JWT payloads exercise configuration checks only; they are not credentials.
+const fakeJwt = (role, ref) => 'e30.' + Buffer.from(JSON.stringify({role,ref})).toString('base64url') + '.fictional';
+const fixtureRef = 'isolatedfixture00000';
+assert.doesNotThrow(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: fakeJwt('anon', fixtureRef)}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: fakeJwt('service_role', fixtureRef)}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: fakeJwt('anon', 'ufyopuunkprfpcprfngk')}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_fictional'}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'arbitrary-key'}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'e30.invalid.fictional'}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ' ' + valid.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}));
+assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_URL: 'https://shortref.supabase.co'}));
 assert.doesNotThrow(() => assertPreviewIsolation({ VERCEL_ENV: 'production' }));
 assert.doesNotThrow(() => assertPreviewIsolation({}));
 assertPreviewIsolation(process.env);
-console.log('Preview isolation guard: fourteen configuration checks passed.');
+console.log('Preview isolation guard: twenty-two configuration checks passed.');

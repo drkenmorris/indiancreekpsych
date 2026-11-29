@@ -115,9 +115,15 @@ function verifyClinicianAuth(session,e,expectedAal) {
   catch { throw new Error('Invalid clinician access token receipt'); }
   assert.ok(claims?.sub===e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID && claims.aal===expectedAal && claims.iss===new URL(e.EMR_ACCEPTANCE_SUPABASE_URL).origin+'/auth/v1','Unexpected clinician assurance, subject or issuer');
 }
-function verifyPatientAuth(user,fixture) {
-  assert.equal(user?.id,fixture.account,'Authenticated patient must match the exact separate fictional account');
-  assert.equal(user?.email,fixture.email,'Authenticated patient email mismatch');
+function verifyPatientAuth(session,fixture,database) {
+  // The password endpoint's user object alone is insufficient: the actual
+  // bearer used for independent RLS and response readback must match it.
+  assert.ok(session?.user?.id===fixture.account && session.user.email===fixture.email,'Unexpected fictional patient Auth identity');
+  assert.ok(typeof session.access_token==='string','Patient access token missing');
+  let claims;
+  try { claims=JSON.parse(Buffer.from(session.access_token.split('.')[1],'base64url').toString('utf8')); }
+  catch { throw new Error('Invalid patient access token receipt'); }
+  assert.ok(claims?.sub===fixture.account && claims.aal==='aal1' && claims.role==='authenticated' && claims.iss===new URL(database).origin+'/auth/v1','Unexpected patient assurance, role, subject or issuer');
 }
 function verifyIsolationTarget(target,fixture,chart,version) {
   assert.equal(target?.linked,true,'Isolation target must be a linked chart');
@@ -833,7 +839,7 @@ async function exerciseHostedCseq({page,context,newRoutedContext,origin,database
       p.getByRole('button',{name:'Sign in',exact:true}).click()
     ]);
     assert.equal(auth.status(),200);
-    const session=await auth.json();verifyPatientAuth(session.user,f.recipient);
+    const session=await auth.json();verifyPatientAuth(session,f.recipient,database);
     const key=(await auth.request().allHeaders()).apikey;
     assert.ok(key&&session.access_token);
     await p.waitForURL(u=>u.origin===origin&&u.pathname===path);
@@ -1056,9 +1062,15 @@ if(process.argv.includes('--self-test')) {
   assert.throws(()=>patientIsolationConfig({...patient,EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID:patient.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID}));
   assert.throws(()=>patientIsolationConfig({...patient,EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID:patient.EMR_ACCEPTANCE_CHART_ID}));
   assert.throws(()=>patientIsolationConfig({...patient,EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID:patient.EMR_ACCEPTANCE_CHART_ID}));
-  assert.doesNotThrow(()=>verifyPatientAuth({id:second.account,email:second.email},second));
-  assert.throws(()=>verifyPatientAuth({id:second.source,email:second.email},second));
-  assert.throws(()=>verifyPatientAuth({id:second.account,email:'different@example.com'},second));
+  const patientReceipt=(overrides={},userOverrides={})=>({user:{id:second.account,email:second.email,...userOverrides},access_token:'e30.'+Buffer.from(JSON.stringify({sub:second.account,aal:'aal1',role:'authenticated',iss:e.EMR_ACCEPTANCE_SUPABASE_URL+'/auth/v1',...overrides})).toString('base64url')+'.fictional'});
+  const checkPatientReceipt=session=>verifyPatientAuth(session,second,e.EMR_ACCEPTANCE_SUPABASE_URL);
+  assert.doesNotThrow(()=>checkPatientReceipt(patientReceipt()));
+  assert.throws(()=>checkPatientReceipt(patientReceipt({},{id:second.source})));
+  assert.throws(()=>checkPatientReceipt(patientReceipt({},{email:'different@example.com'})));
+  for(const patch of [{sub:second.source},{aal:'aal2'},{role:'service_role'},{role:'anon'},{iss:'https://wrong.example/auth/v1'}]) assert.throws(()=>checkPatientReceipt(patientReceipt(patch)));
+  assert.throws(()=>checkPatientReceipt({...patientReceipt(),access_token:'invalid'}));
+  assert.throws(()=>checkPatientReceipt({...patientReceipt(),access_token:undefined}));
+  console.log('10 fictional patient identity and bearer receipt checks passed; no hosted requests performed.');
   assert.doesNotThrow(()=>verifyPatientRows([{patient_id:second.account}],[],second));
   assert.throws(()=>verifyPatientRows([],[],second));
   assert.throws(()=>verifyPatientRows([{patient_id:second.source}],[],second));
@@ -1296,7 +1308,7 @@ if(process.argv.includes('--self-test')) {
         ]);
         assert.equal(auth.status(),200);
         const session=await auth.json();
-        verifyPatientAuth(session.user,sourceFixture);
+        verifyPatientAuth(session,sourceFixture,database);
         const key=(await auth.request().allHeaders()).apikey;
         assert.ok(typeof key==='string'&&key.length>0&&typeof session.access_token==='string'&&session.access_token.length>0);
         await patientPage.waitForURL(u=>u.origin===origin&&u.pathname==='/patient/intake');
@@ -1386,7 +1398,7 @@ if(process.argv.includes('--self-test')) {
         ]);
         assert.equal(auth.status(),200,'Fictional patient authentication must succeed');
         const session=await auth.json();
-        verifyPatientAuth(session.user,patientFixture);
+        verifyPatientAuth(session,patientFixture,database);
         const key=(await auth.request().allHeaders()).apikey;
         assert.ok(typeof key==='string'&&key.length>0&&typeof session.access_token==='string'&&session.access_token.length>0,'Actual fictional patient session required');
         await other.waitForURL(u=>u.origin===origin&&u.pathname==='/patient/intake');

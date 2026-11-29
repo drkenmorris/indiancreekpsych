@@ -783,6 +783,13 @@ function verifyHostedAssignmentBoundary(receipt,expectedStatus){
   assert.deepEqual(directives,['no-store','private'],'Assignment response must be private/no-store');
   if(expectedStatus===200)assert.equal(receipt.deliveryReady,false,'Fictional acceptance must not have live invitation delivery enabled');
 }
+// Patient-facing questionnaire receipts must protect answers on every outcome.
+function verifyHostedRecipientBoundary(receipt,expectedStatus){
+  assert.equal(receipt?.status,expectedStatus,'Unexpected connected recipient receipt');
+  const directives=(receipt?.cacheControl??'').toLowerCase().split(',').map(v=>v.trim()).sort();
+  assert.deepEqual(directives,['no-store','private'],'Connected recipient response must be private/no-store');
+  assert.equal(receipt?.referrerPolicy?.toLowerCase(),'no-referrer','Connected recipient response must not disclose invitation referrers');
+}
 async function exerciseHostedCseq({page,context,newRoutedContext,origin,database,e,fixture:f}){
   const listPath='/api/admin/test-assignments?patient='+f.chart;
   const adminAssignment=async()=>{
@@ -827,8 +834,8 @@ async function exerciseHostedCseq({page,context,newRoutedContext,origin,database
     };
     const readResponse=()=>read('connected_assignment_responses','assignment_id,respondent_id,answers,page,revision,status,identity_confirmed,answered_count,submitted_at','assignment_id',f.id);
     assert.equal(await readResponse(),null);
-    const initial=await p.evaluate(async path=>{const r=await fetch(path,{cache:'no-store',redirect:'error'});return {status:r.status,body:await r.json()};},api);
-    assert.equal(initial.status,200);
+    const initial=await p.evaluate(async path=>{const r=await fetch(path,{cache:'no-store',redirect:'error'});return {status:r.status,cacheControl:r.headers.get('cache-control'),referrerPolicy:r.headers.get('referrer-policy'),body:await r.json()};},api);
+    verifyHostedRecipientBoundary(initial,200);
     assert.equal(initial.body.assignment.id,f.id);
     assert.deepEqual(initial.body.response,{answers:{},page:0,revision:0,status:'draft',identity_confirmed:false});
     const definition=initial.body.definition;
@@ -855,7 +862,11 @@ async function exerciseHostedCseq({page,context,newRoutedContext,origin,database
           await groups.nth(i).getByRole('radio').nth(choice).check();
           answers[item.id]=item.options[choice].value;
         }
-        await next.click();
+        const [saveReceipt]=await Promise.all([
+          p.waitForResponse(r=>r.url()===origin+'/api/assigned-tests/connected'&&r.request().method()==='POST'),
+          next.click()
+        ]);
+        verifyHostedRecipientBoundary({status:saveReceipt.status(),cacheControl:saveReceipt.headers()['cache-control'],referrerPolicy:saveReceipt.headers()['referrer-policy']},200);
         if(final)await p.getByRole('heading',{name:'Questionnaire submitted',exact:true}).waitFor();
         else await p.getByRole('status').filter({hasText:'Your answers and place are saved.'}).waitFor();
         const row=await readResponse();
@@ -884,9 +895,11 @@ async function exerciseHostedCseq({page,context,newRoutedContext,origin,database
       assert.equal(await p.getByRole('button',{name:'Save and submit questionnaire'}).count(),0);
       const rejected=await p.evaluate(async ({id,record})=>{
         const r=await fetch('/api/assigned-tests/connected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,expectedRevision:record.revision,page:record.page,submit:true,identityConfirmed:true,answers:record.answers}),redirect:'error'});
-        return r.status;
+        return {status:r.status,cacheControl:r.headers.get('cache-control'),referrerPolicy:r.headers.get('referrer-policy')};
       },{id:f.id,record:final});
-      assert.ok(rejected>=400&&rejected<600);assert.deepEqual(await readResponse(),final);
+      assert.ok(rejected.status>=400&&rejected.status<600);
+      verifyHostedRecipientBoundary(rejected,rejected.status);
+      assert.deepEqual(await readResponse(),final);
       await reportPage.reload();await verifyPage(reportPage);
       const report=reportPage.locator('.connectedReport');
       await report.getByRole('heading',{name:/Clinical Results/}).waitFor();
@@ -1114,6 +1127,16 @@ if(process.argv.includes('--self-test')) {
   }
   assert.throws(()=>verifyHostedBpsBoundary({status:200,cacheControl:'private, no-store'},403));
   console.log('21 hosted BPS confidentiality and authorization guards passed; no hosted requests performed.');
+  const recipientReceipt={status:200,cacheControl:'private, no-store',referrerPolicy:'no-referrer'};
+  for(const status of [200,403,409,503]){
+    assert.doesNotThrow(()=>verifyHostedRecipientBoundary({...recipientReceipt,status},status));
+    for(const cacheControl of [null,'public, no-store, private','private'])
+      assert.throws(()=>verifyHostedRecipientBoundary({...recipientReceipt,status,cacheControl},status));
+    for(const referrerPolicy of [null,'origin','unsafe-url'])
+      assert.throws(()=>verifyHostedRecipientBoundary({...recipientReceipt,status,referrerPolicy},status));
+  }
+  assert.throws(()=>verifyHostedRecipientBoundary(recipientReceipt,403));
+  console.log('29 hosted recipient confidentiality and authorization guards passed; no hosted requests performed.');
   const fullPlan={writeFixture:{},originalWrite:true,patientFixture:{},sourceFixture:cseqRecipient,recurringFixture:linkedBooking,cseqFixture:cseq};
   assert.doesNotThrow(()=>verifyFullHostedPlan(fullPlan));
   for(const key of ['writeFixture','originalWrite','patientFixture','sourceFixture','recurringFixture','cseqFixture'])
@@ -1184,7 +1207,18 @@ if(process.argv.includes('--self-test')) {
       const body=await response.json();
       return {status:response.status,cacheControl:response.headers.get('cache-control'),deliveryReady:body?.deliveryReady};
     },assignmentPath);
-    if(cseqFixture)verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
+    const verifyRecipientDenial=async tab=>{
+      const receipt=await tab.evaluate(async id=>{
+        const r=await fetch('/api/assigned-tests/connected?id='+encodeURIComponent(id),{cache:'no-store',redirect:'error'});
+        return {status:r.status,cacheControl:r.headers.get('cache-control'),referrerPolicy:r.headers.get('referrer-policy'),body:await r.json()};
+      },cseqFixture.id);
+      verifyHostedRecipientBoundary(receipt,403);
+      assert.deepEqual(Object.keys(receipt.body).sort(),['error'],'Denied recipient request must not expose questionnaire content');
+    };
+    if(cseqFixture){
+      verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
+      await verifyRecipientDenial(page);
+    }
     stage='fictional password sign-in and AAL1 denial';
     await page.getByLabel('Email',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL);
     await page.getByLabel('Password',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_PASSWORD);
@@ -1203,6 +1237,7 @@ if(process.argv.includes('--self-test')) {
     if(cseqFixture){
       stage='AAL2 assignment confidentiality and disabled invitation delivery';
       verifyHostedAssignmentBoundary(await readAssignmentBoundary(),200);
+      await verifyRecipientDenial(page);
     }
     if(sourceFixture){
       stage='fresh linked fictional source precondition';
@@ -1354,6 +1389,7 @@ if(process.argv.includes('--self-test')) {
         await other.goto(origin+'/patient/intake');
         await other.getByRole('tablist',{name:'Intake sections'}).waitFor({state:'visible'});
         assert.equal(await other.locator('html').getAttribute('data-dpl-id'),e.EMR_ACCEPTANCE_DEPLOYMENT_ID);
+        if(cseqFixture)await verifyRecipientDenial(other);
         await verifyBpsRead(200);
         console.log(label+': hosted patient isolation verified exact separate Auth identity, positive own intake row, cross-account RLS filtering, denied clinician chart and metadata, separate clinician session preserved.');
       }finally{await otherContext.close();}

@@ -1,6 +1,26 @@
 import {expect,test} from 'vitest';
-import {intakeSections,intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields} from '@/lib/patient/intake';
+import {intakeSections,intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields,clinicalContextIntakePacketVersion,clinicalContextIntakeKeys} from '@/lib/patient/intake';
 import {bpsNoteDomains,hasIndependentBpsReviewNote,bpsSectionClassification,mapIntakeToBps,mapSavedBpsReportedFields,sanitizeBpsSnapshotAnswers,bpsSnapshotClinicalKeys,bpsVisibleSourceKeys,distinctBpsQuestionIdentities,validBpsQuestionnaireTopology,approvedBpsQuestionSection,validBpsTimestamp,equalBpsTimestampInstants,validBpsSubmissionChronology,validBpsHistoricalSourceBoundary} from '@/lib/emr/intake-bps';
+test('staged clinical-context packet routes seven restored questions without widening protected snapshot fields',()=>{
+ const answers=Object.fromEntries(clinicalContextIntakeKeys.map(key=>[key,'FICTIONAL '+key]));
+ const report=mapIntakeToBps({...answers,legal_packet_version:clinicalContextIntakePacketVersion,legal_history:'PRIVATE LEGAL',medication_entries:'PRIVATE MEDICATION',trauma_history_checklist:'PRIVATE TRAUMA',insurance_member:'PRIVATE INSURANCE'});
+ expect(validBpsQuestionnaireTopology(report.sections,clinicalContextIntakePacketVersion)).toBe(true);
+ expect(validBpsQuestionnaireTopology(report.sections,'2026-11-02-directory-1')).toBe(false);
+ const fields=report.sections.flatMap(section=>section.fields);
+ for(const key of clinicalContextIntakeKeys){
+  const matches=fields.filter(field=>field.key===key);
+  expect(matches).toHaveLength(1);
+  expect(matches[0]).toMatchObject({type:'textarea',reported:true,sourceOnly:false,value:answers[key]});
+  expect(bpsSnapshotClinicalKeys.has(key)).toBe(false);
+ }
+ expect(JSON.stringify(report)).not.toContain('PRIVATE LEGAL');
+ expect(JSON.stringify(report)).not.toContain('PRIVATE MEDICATION');
+ expect(JSON.stringify(report)).not.toContain('PRIVATE TRAUMA');
+ expect(JSON.stringify(report)).not.toContain('PRIVATE INSURANCE');
+ const previous=mapIntakeToBps({...answers,legal_packet_version:'2026-11-02-directory-1'});
+ expect(validBpsQuestionnaireTopology(previous.sections,'2026-11-02-directory-1')).toBe(true);
+ expect(previous.sections.flatMap(section=>section.fields).find(field=>field.key==='family_household')?.type).toBe('historical-patient-report');
+});
 test('versioned BPS questions cannot be reassigned to an unrelated known section',()=>{
  expect(approvedBpsQuestionSection('Presenting concerns and functional impact','counseling_reason')).toBe(true);
  expect(approvedBpsQuestionSection('Safety and risk screening','counseling_reason')).toBe(false);

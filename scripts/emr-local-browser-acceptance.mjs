@@ -755,6 +755,77 @@ try{
   assert.equal((await req(a,bSourceUrl)).status,403);
   console.log('Same-patient 21-page browser submission to linked central BPS clinician browser review, independent provenance and reopened history passed.');
 
+  // On the SAME browser-submitted chart, explicitly place patient-attributed
+  // history into actual original BPS notes, then save and independently reopen.
+  // Neither viewing the source nor clicking placement may create a chart record.
+  const readBrowserPatientChart=async()=>{
+    const response=await fetch(workflowUrl,{method:'POST',headers:{cookie:admin.cookie(),Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({path:'/api/chart?patient='+bChart.id,method:'GET',body:null,patientId:bChart.id,expectedRevision:0})});
+    assert.equal(response.status,200,'Independent browser patient chart read');
+    const result=await response.json();
+    assert.equal(result.value.patient.id,bChart.id);
+    assert.ok(Array.isArray(result.value.records));
+    return result;
+  };
+  const contextDestinations=[
+    ['family_origin','biopsychosocial_family_origin','other_notes','family-of-origin',['family_household','social_supports']],
+    ['developmental_personal','biopsychosocial_developmental_personal','source_notes','developmental-history',Object.keys(browserClinicalContext)]
+  ];
+  for(const [subpage,action,noteKey,label,expectedKeys] of contextDestinations){
+    await page.goto(bReviewUrl);
+    const link=sourceNav.locator('a[href*="bps_page='+subpage+'"]');
+    await link.click();
+    const form=page.locator('form[data-action="'+action+'"]');
+    await form.waitFor({state:'visible'});
+    assert.equal(new URL(page.url()).searchParams.get('patient'),bChart.id);
+    const field=form.locator('textarea[name="'+noteKey+'"]');
+    await field.waitFor({state:'attached'});
+    assert.equal(await field.inputValue(),'','Fictional chart starts with blank destination note');
+    const before=await readBrowserPatientChart();
+    const place=page.getByRole('button',{name:'Place patient-reported source references in blank '+label+' draft notes',exact:true});
+    await place.click();
+    await page.getByText('Patient report placed in the unsaved original '+label+' draft.',{exact:false}).waitFor();
+    const attributed=await field.inputValue();
+    assert.ok(attributed.startsWith('Unverified patient-reported website intake, version '+afterFinal.version+', submitted '));
+    assert.ok(attributed.includes('Clinician review required.'));
+    for(const [key,value] of Object.entries(browserClinicalContext)){
+      assert.equal(attributed.includes(value),expectedKeys.includes(key),'Exact source routing for '+subpage+' / '+key);
+      if(expectedKeys.includes(key))assert.ok(attributed.split('\n').some(line=>line.startsWith('Patient-reported ')&&line.endsWith(': '+value)),'Explicit patient attribution '+key);
+    }
+    for(const value of bProtected)assert.ok(!attributed.includes(value),'Protected source must not enter original notes');
+    assert.deepEqual(await readBrowserPatientChart(),before,'Explicit placement must not persist a chart mutation');
+    // A separate clinician action, not source placement, saves the unsigned form.
+    const [savedForm]=await Promise.all([
+      page.waitForResponse(r=>{
+        if(r.url()!==workflowUrl||r.request().method()!=='POST')return false;
+        try{const p=r.request().postDataJSON();return p.path==='/api/save'&&p.body?.action===action;}catch{return false;}
+      }),
+      form.locator('button[type="submit"]').click()
+    ]);
+    assert.equal(savedForm.status(),200);
+    const receipt=await savedForm.json();
+    assert.equal(receipt.revision,before.revision+1);
+    await page.locator('#status').filter({hasText:'Saved '+action+' to the central patient record. The immutable snapshot is available in record history.'}).waitFor();
+    const after=await readBrowserPatientChart();
+    assert.equal(after.revision,receipt.revision);
+    const previousIds=new Set(before.value.records.map(r=>r.id));
+    const added=after.value.records.filter(r=>!previousIds.has(r.id));
+    assert.equal(added.length,1);
+    assert.equal(added[0].kind,action);
+    assert.equal(added[0].notes[noteKey],attributed,'Exact attributed source notes persisted in original form');
+    for(const old of before.value.records)assert.deepEqual(after.value.records.find(r=>r.id===old.id),old,'Earlier chart records remain immutable');
+    await page.reload();
+    await form.waitFor({state:'visible'});
+    assert.equal(new URL(page.url()).searchParams.get('patient'),bChart.id);
+    assert.equal(await field.inputValue(),attributed,'Original source note survives independent reload');
+    await place.click();
+    await page.getByText('Existing clinician draft notes were preserved.',{exact:false}).waitFor();
+    assert.equal(await field.inputValue(),attributed,'Existing persisted note is not overwritten by repeated placement');
+    assert.deepEqual(await readBrowserPatientChart(),after,'Repeated placement must not change chart');
+    console.log('Same-patient explicit original BPS source placement, separate save, independent record readback and reopen passed: '+subpage);
+  }
+  assert.deepEqual((await readPatient()).answers,afterFinal.answers,'Original BPS form saves must not alter signed intake');
+
+
   // Fresh browser context: do not inject a preverified admin session.
   // Complete password login and the real existing local TOTP factor
   // through the website before using the appointment interface.

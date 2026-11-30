@@ -481,6 +481,26 @@ function originalBpsInstantNanoseconds(value){
    const pageNotice=document.createElement('p');
    pageNotice.textContent='Read-only source reference for this BPS page, not a clinician finding or form entry. Clinician must independently review, enter and save all assessment findings.';
    pageContext.append(pageNotice);
+   // Structured patient reports are reconciled in their dedicated chart modules,
+   // not by synthesizing original-form clinical findings. Provide direct,
+   // chart-scoped navigation from each relevant original BPS page.
+   const reconciliationTargets={
+    treatment_history:[['Review patient-reported treatment history','emr-intake-treatment-history-review']],
+    medications:[['Reconcile patient-reported medications','emr-intake-medication-review'],['Reconcile patient-reported medication allergies','emr-intake-allergy-review']],
+    medical_substance:[['Reconcile patient-reported medical and substance history','emr-intake-medical-review']],
+    trauma_history:[['Review patient-reported structured trauma history','emr-intake-trauma-review']]
+   };
+   if(Object.prototype.hasOwnProperty.call(reconciliationTargets,bpsPage)){
+    const nav=document.createElement('nav');
+    nav.setAttribute('aria-label','Dedicated reconciliation for selected original BPS page');
+    for(const [label,anchor] of reconciliationTargets[bpsPage]){
+     const link=document.createElement('a');
+     link.href='/emr/patients?patient='+encodeURIComponent(id)+'&review='+encodeURIComponent(anchor)+'#'+anchor;
+     link.textContent=label;
+     const item=document.createElement('p');item.append(link);nav.append(item);
+    }
+    pageContext.append(nav);
+   }
    for(const section of result.sections.filter(section=>pageSource.titles.includes(section.title))){
     const subheading=document.createElement('h4');subheading.textContent=section.title;pageContext.append(subheading);
     if(section.disposition!=='clinical'){

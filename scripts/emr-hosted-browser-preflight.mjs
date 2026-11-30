@@ -1367,8 +1367,30 @@ if(process.argv.includes('--self-test')) {
       await page.locator('form[data-action="'+action+'"]').waitFor({state:'visible'});
       await page.locator('[data-bps-page="'+key+'"][aria-current="page"]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-dpl-id'),e.EMR_ACCEPTANCE_DEPLOYMENT_ID);
+      // Form presence alone does not prove that the website intake reached
+      // the selected original BPS page. Require its actual rendered source
+      // overlay, the same submitted version, all 21 audit entries and the
+      // chart/page-specific protected review link. This is not auto-import.
+      const overlay=page.locator('section[aria-label="Patient intake context in original biopsychosocial workspace"]');
+      await overlay.getByRole('heading',{name:'Linked patient intake — BPS source context',exact:true}).waitFor({state:'visible'});
+      await overlay.getByText('Patient-reported submitted intake · source version '+e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION+' ·',{exact:false}).waitFor({state:'visible'});
+      const context=overlay.locator('section[aria-label="Source context for selected original BPS page"]');
+      const labels={symptoms:'Current symptom checklist',treatment_history:'Counseling and psychiatric history',medications:'Psychiatric medications',family_origin:'Family of origin',medical_substance:'Medical and substance-use history',developmental_personal:'Developmental and personal history',trauma_history:'Trauma history'};
+      await context.getByRole('heading',{name:'Patient-reported source context for '+labels[key],exact:true}).waitFor({state:'visible'});
+      await context.getByText('not a clinician finding or form entry',{exact:false}).waitFor({state:'visible'});
+      assert.equal(await overlay.locator(':scope > details > ol > li').count(),21,'All 21 source audit sections on original page '+key);
+      const link=overlay.getByRole('link',{name:'Open protected clinician review and explicit BPS snapshot save',exact:true});
+      const linkedReview=new URL(await link.getAttribute('href'),origin);
+      assert.equal(linkedReview.origin,origin);
+      assert.equal(linkedReview.pathname,'/emr/bps-intake');
+      assert.equal(linkedReview.searchParams.get('patient'),e.EMR_ACCEPTANCE_CHART_ID.toLowerCase());
+      assert.equal(linkedReview.searchParams.get('bps_page'),key);
+      if(key==='symptoms'&&writeFixture){
+        await context.getByText(writeFixture.marker,{exact:true}).waitFor({state:'visible'});
+      }
+      console.log('Hosted original BPS linked 21-section source overlay and submitted version verified: '+key);
     }
-    console.log('Hosted read-only preflight passed: real browser password/TOTP, AAL1 denial, AAL2 chart read, exact submitted fixture identity/version/receipt, appointment administration and all seven original BPS forms rendered for the exact chart.');
+    console.log('Hosted read-only preflight passed: real browser password/TOTP, AAL1 denial, AAL2 chart read, exact submitted fixture identity/version/receipt, appointment administration and all seven original BPS forms with linked source context rendered for the exact chart.');
     const runPatientIsolation=async(label)=>{
       stage=label+': verify existing linked target using the separate clinician session';
       // A denial against a nonexistent or unrelated account is not isolation

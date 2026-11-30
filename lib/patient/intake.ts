@@ -212,9 +212,10 @@ export const costFields=['deductible','deductible_met','copay','coinsurance'];
 export const intakeKeys=intakeSections.flatMap(section=>section.fields.map(field=>field[0]));
 export const requiredIntakeKeys=intakeSections.flatMap(section=>section.fields.filter(field=>field[3]).map(field=>field[0]));
 
-export function validateIntake(answers:IntakeAnswers,submit:boolean){
+// Explicit staged layout selection leaves the released legal packet and old submissions unchanged.
+export function validateIntake(answers:IntakeAnswers,submit:boolean,sections:readonly {fields:readonly IntakeField[]}[]=intakeSections){
  const dsmError=validateDsmVersion(answers[DSM_INTAKE_VERSION_KEY],answers.date_of_birth);if(dsmError)return dsmError;
- for(const section of intakeSections)for(const f of section.fields){
+ for(const section of sections)for(const f of section.fields){
   const value=answers[f[0]]??'';
   if(f[0]!==TRAUMA_CHECKLIST_KEY&&f[0]!==TREATMENT_HISTORY_KEY&&f[0]!==MEDICATION_ENTRIES_KEY&&f[0]!==MEDICAL_SUBSTANCE_KEY&&value.length>8000)return `${f[1]} is too long.`;
   if(submit&&f[3]&&!(f[0]===LEGAL_ROUTING_KEY&&answers.legal_packet_version!=='2026-11-02-directory-1')&&!value.trim())return `Please complete: ${f[1]}.`;

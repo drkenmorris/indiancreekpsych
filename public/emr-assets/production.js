@@ -195,7 +195,7 @@ function originalBpsInstantNanoseconds(value){
    (source.status==='submitted'&&(submittedInstant===null||editedInstant>submittedInstant))||
    (source.submittedAt!=null&&submittedInstant===null)||
    (source.questionnairePacketVersion!=null&&
-    !['2026-10-11','2026-11-02-directory-1'].includes(source.questionnairePacketVersion)))
+    !['2026-10-11','2026-11-02-directory-1','2026-11-29-directory-context-1'].includes(source.questionnairePacketVersion)))
    throw Error('Linked intake source identity, status, version or timestamp could not be verified.');
   // The original seven-page BPS workspace must reject malformed mapped sections,
   // independently of the newer React clinician review. A missing fields array,
@@ -280,7 +280,8 @@ function originalBpsInstantNanoseconds(value){
   // for another and mislead the clinician about completeness.
   const legalDirectory='Legal forms directory and questionnaire';
   const legacyCommunications='Communication and confidential-contact preferences';
-  const directoryPacket=source.questionnairePacketVersion==='2026-11-02-directory-1';
+  const clinicalContextPacket=source.questionnairePacketVersion==='2026-11-29-directory-context-1';
+  const directoryPacket=clinicalContextPacket||source.questionnairePacketVersion==='2026-11-02-directory-1';
   if(directoryPacket?
      (!seenSectionTitles.has(legalDirectory)||seenSectionTitles.has(legacyCommunications)):
      (!seenSectionTitles.has(legacyCommunications)||seenSectionTitles.has(legalDirectory)))
@@ -566,10 +567,11 @@ function originalBpsInstantNanoseconds(value){
      const reported=section.fields.filter(field=>allowedDraftKeys.has(field?.key)&&field?.reported===true);
      // Never silently drop a relabeled selected response: that could produce
      // an apparently complete but misleading clinician note. Fail closed.
-     if(reported.some(field=>field.type!=='historical-patient-report'||
-       field.label!==originalBpsDraftHistoricalLabels[field.key]||
+     const expectedLabel=key=>clinicalContextPacket?originalBpsDraftHistoricalLabels[key].replace('Historical patient report — ',''):originalBpsDraftHistoricalLabels[key];
+     if(reported.some(field=>field.type!==(clinicalContextPacket?'textarea':'historical-patient-report')||
+       field.label!==expectedLabel(field.key)||
        !approvedOriginalBpsAnswer(section,field)))return null;
-     return reported.map(field=>({key:field.key,label:originalBpsDraftHistoricalLabels[field.key],value:field.value}));
+     return reported.map(field=>({key:field.key,label:expectedLabel(field.key),value:field.value}));
     };
     const fields=getDraftFields(result.sections);
     if(fields===null){

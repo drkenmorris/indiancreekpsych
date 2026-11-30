@@ -185,6 +185,27 @@ export const communicationFieldKeys=communicationFields.map(field=>field[0]);
 export const intakeSections=[originalIntakeSections[0],{...originalIntakeSections[1],fields:[...originalIntakeSections[1].fields,...communicationFields]},...originalIntakeSections.slice(2,9),{...originalIntakeSections[9],title:'Legal forms directory and questionnaire',description:'Answer the questions to see which forms apply. Required practice steps come first, followed by conditional and optional forms.',fields:[[LEGAL_ROUTING_KEY,'Legal forms questionnaire','legal-routing',true] as const]},...[10,11,15,20,12,13,14,16,17,18,19].map((i,index)=>index===10?{...originalIntakeSections[i],fields:[...originalIntakeSections[i].fields,[DSM_INTAKE_VERSION_KEY,'DSM questionnaire version','dsm-version',false] as const]}:originalIntakeSections[i])];
 export function intakeSectionsForVersion(version:string){return version==='2026-11-02-directory-1'?intakeSections:originalIntakeSections;}
 
+// The next clinical-context layout is deliberately staged separately from the
+// released legal packet. Never change a submitted packet's question inventory
+// in place: its original field order, labels and source receipts must survive.
+// Activate this layout only with matching patient save/readback, clinical source
+// topology and original-BPS draft-transfer support for a distinct packet version.
+export const clinicalContextIntakePacketVersion='2026-11-29-directory-context-1';
+export const clinicalContextIntakeKeys=[
+ 'family_household','social_supports','education_history','employment_history',
+ 'military_history','cultural_spiritual_factors','strengths_interests'
+] as const;
+const clinicalContextKeySet=new Set<string>(clinicalContextIntakeKeys);
+export const clinicalContextIntakeFields:readonly IntakeField[]=retiredContextFields
+ .filter(([key])=>clinicalContextKeySet.has(key));
+// legal_history is intentionally excluded: the separate legal source boundary
+// is not a general BPS narrative destination.
+export const clinicalContextIntakeSections=intakeSections.map(section=>
+ section.title==='Trauma, family, social, educational, and occupational history'
+ ? {...section,fields:[...section.fields,...clinicalContextIntakeFields]}
+ : section);
+
+
 export type IntakeAnswers=Record<string,string>;
 export type IntakeRecord={completed_pages?:number[];patient_id:string;answers:IntakeAnswers;status:'draft'|'submitted';version:number;updated_at:string;submitted_at:string|null};
 export const costFields=['deductible','deductible_met','copay','coinsurance'];

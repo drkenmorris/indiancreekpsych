@@ -2,7 +2,7 @@ import {NextResponse} from 'next/server';
 import {createHash} from 'node:crypto';
 import {emrAccess,privateHeaders,sameOrigin} from '@/lib/emr/access';
 import {uuid} from '@/lib/emr/demographics';
-import {bpsNoteDomains,mapIntakeToBps,sanitizeBpsClinicianNotes,sanitizeBpsSnapshotAnswers,bpsSnapshotClinicalKeys,validBpsTimestamp,validBpsSubmissionChronology,validBpsReviewChronology,validBpsHistoricalSourceBoundary,recognizedBpsQuestionnaireVersion,bpsTimestampInstantNanoseconds,equalBpsTimestampInstants,hasIndependentBpsReviewNote,validBpsClinicalNoteText,validBpsSourceAnswerText} from '@/lib/emr/intake-bps';
+import {bpsNoteDomains,mapIntakeToBps,sanitizeBpsClinicianNotes,sanitizeBpsSnapshotAnswers,bpsSnapshotKeysForPacket,validBpsTimestamp,validBpsSubmissionChronology,validBpsReviewChronology,validBpsHistoricalSourceBoundary,recognizedBpsQuestionnaireVersion,bpsTimestampInstantNanoseconds,equalBpsTimestampInstants,hasIndependentBpsReviewNote,validBpsClinicalNoteText,validBpsSourceAnswerText} from '@/lib/emr/intake-bps';
 export const dynamic='force-dynamic';
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:privateHeaders});
 const sourceFields='patient_id,answers,status,version,updated_at,submitted_at';
@@ -24,8 +24,9 @@ export const bpsSourceAnswerFingerprint=(answers:Record<string,string>):string=>
 const matchesExactBpsSnapshot=(saved:unknown,source:Record<string,string>):boolean=>{
  if(!saved||typeof saved!=='object'||Array.isArray(saved))return false;
  const expected:Record<string,string>={};
+ const approvedKeys=bpsSnapshotKeysForPacket(source.legal_packet_version);
  for(const [key,value] of Object.entries(source)){
-  if(bpsSnapshotClinicalKeys.has(key)&&typeof value==='string'&&value.replace(/^ +| +$/g,'')!=='')
+  if(approvedKeys.has(key)&&typeof value==='string'&&value.replace(/^ +| +$/g,'')!=='')
    expected[key]=value;
  }
  const actual=saved as Record<string,unknown>;

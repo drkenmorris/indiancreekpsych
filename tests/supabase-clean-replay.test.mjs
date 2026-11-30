@@ -117,7 +117,17 @@ test('clinic migrations replay in order on an empty application database', async
       strengths_interests:'FICTIONAL interests',
     };
     const contextAnswers={...answers,...contextNarratives,
-      legal_packet_version:'2026-11-29-directory-context-1'};
+      legal_packet_version:'2026-11-29-directory-context-1',dsm_questionnaire_version:'adult'};
+    // The page-21 save includes the optional DSM selection even when blank.
+    // Both recognized packets must preserve the established age boundary.
+    for(const packet of [answers,contextAnswers]){
+      await db.query('select private.validate_intake_answers($1,true)',[{...packet,dsm_questionnaire_version:''}]);
+      await db.query('select private.validate_intake_answers($1,true)',[{...packet,dsm_questionnaire_version:'adult'}]);
+      await assert.rejects(db.query('select private.validate_intake_answers($1,false)',[
+        {...packet,dsm_questionnaire_version:'adolescent'}]),/DSM questionnaire version does not match patient age/i);
+      await assert.rejects(db.query('select private.validate_intake_answers($1,false)',[
+        {...packet,dsm_questionnaire_version:'unknown'}]),/Invalid DSM questionnaire version/i);
+    }
     const noRouting={...contextAnswers};delete noRouting.legal_routing_answers;
     await assert.rejects(db.query('select private.validate_intake_answers($1,true)',[noRouting]),
       /routing|question/i,'New packet must retain mandatory directory routing');
@@ -139,11 +149,13 @@ test('clinic migrations replay in order on an empty application database', async
       const {rows:[contextDraft]}=await db.query(
         'select answers,version,status from public.patient_intakes where patient_id=$1',[patientId]);
       assert.equal(contextDraft.status,'draft');
+      assert.equal(contextDraft.answers.dsm_questionnaire_version,'adult');
       for(const [key,value] of Object.entries(contextNarratives))assert.equal(contextDraft.answers[key],value);
       const {rows:[contextSubmitted]}=await db.query(
         "update public.patient_intakes set status='submitted' where patient_id=$1 returning answers,version,status,submitted_at",
         [patientId]);
       assert.equal(contextSubmitted.status,'submitted');
+      assert.equal(contextSubmitted.answers.dsm_questionnaire_version,'adult');
       assert.ok(contextSubmitted.submitted_at);
       assert.ok(contextSubmitted.version>contextDraft.version);
       assert.equal(contextSubmitted.answers.legal_packet_version,contextAnswers.legal_packet_version);

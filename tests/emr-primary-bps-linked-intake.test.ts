@@ -856,3 +856,32 @@ test.each([
   expect(requests).toEqual(['/api/emr/bps-intake?patient='+firstPatient]);
  }finally{dom.window.close();}
 });
+
+test.each([
+ ['treatment_history',['emr-intake-treatment-history-review']],
+ ['medications',['emr-intake-medication-review','emr-intake-allergy-review']],
+ ['medical_substance',['emr-intake-medical-review']],
+ ['trauma_history',['emr-intake-trauma-review']],
+ ['symptoms',[]],['family_origin',[]],['developmental_personal',[]]
+] as const)('original BPS %s links only its dedicated reconciliation for the selected chart',async(page,anchors)=>{
+ const calls:string[]=[];
+ const {ctx,dom}=harness(async(url,options)=>{
+  calls.push((options?.method||'GET')+' '+url);
+  return Response.json(report(secondPatient));
+ },secondPatient,page);
+ try{
+  ctx.render();
+  await vi.waitFor(()=>expect(dom.window.document.querySelector(
+   'section[aria-label="Source context for selected original BPS page"]'
+  )).not.toBeNull());
+  const nav=dom.window.document.querySelector(
+   'nav[aria-label="Dedicated reconciliation for selected original BPS page"]'
+  );
+  const destinations=Array.from(nav?.querySelectorAll('a')||[]).map(a=>new URL(a.href));
+  expect(destinations.map(url=>url.searchParams.get('review'))).toEqual(anchors);
+  expect(destinations.every(url=>url.pathname==='/emr/patients'&&
+   url.searchParams.get('patient')===secondPatient&&
+   url.hash==='#'+url.searchParams.get('review'))).toBe(true);
+  expect(calls).toEqual(['GET /api/emr/bps-intake?patient='+secondPatient]);
+ }finally{dom.window.close();}
+});

@@ -5,7 +5,8 @@ vi.mock('@/lib/supabase/client',()=>({createClient:()=>({auth:{mfa:{listFactors:
 import IntakeForm from '../app/patient/intake/IntakeForm';
 import SecurityClient from '../app/account/security/SecurityClient';
 import {validateIntake,IntakeAnswers,intakeSections,intakeSectionsForVersion,clinicalContextIntakePacketVersion,clinicalContextIntakeKeys,clinicalContextIntakeFields,clinicalContextIntakeSections} from '../lib/patient/intake';
-import {narrativeMayBeSkipped} from '../lib/patient/intake-progress';
+import {narrativeMayBeSkipped,intakePageKeys,intakePageReady} from '../lib/patient/intake-progress';
+import {parseTraumaHistory} from '../lib/patient/trauma-history';
 import {LEGAL_PACKET_VERSION} from '../lib/patient/legal-documents';
 import {safeNext} from '../lib/patient/redirect';
 const complete:IntakeAnswers={legal_routing_answers:JSON.stringify({version:'1.0.0',answers:{telehealth:'No',electronic:'No',minor:'No',representative:'No',release:'No',part2:'No',sud_notes:'No',psychotherapy_notes:'No'}}),full_name:'Test Person',date_of_birth:'1990-01-01',address:'1 Example St',city:'Example',state:'KS',postal_code:'66000',phone:'5550100',email:'test@example.com',insurance_coverage:'self-pay',counseling_reason:'Test concern',
@@ -108,4 +109,29 @@ test('staged clinical-context packet preserves all released section identities a
  expect(new Set(keys).size).toBe(keys.length);
  expect(clinicalContextIntakeFields.some(f=>f[0]==='legal_history')).toBe(false);
  expect(released[contextIndex].fields.some(f=>f[0]==='family_household')).toBe(false);
+});
+
+
+test('staged context page uses the seven restored keys without requiring disclosure or changing released page readiness',()=>{
+ const answers={trauma_history:'Not applicable',trauma_history_checklist:JSON.stringify(parseTraumaHistory(''))};
+ const released=intakePageKeys(9);
+ expect(intakePageKeys(9,clinicalContextIntakeSections)).toEqual([...released,...clinicalContextIntakeKeys]);
+ expect(intakePageReady(9,answers)).toBe(true);
+ expect(intakePageReady(9,answers,clinicalContextIntakeSections)).toBe(true);
+ expect(intakePageReady(9,{...answers,trauma_history_checklist:''},clinicalContextIntakeSections)).toBe(false);
+ for(const key of clinicalContextIntakeKeys){
+  const reported={...answers,[key]:'Fictional patient report'};
+  expect(intakePageReady(9,reported,clinicalContextIntakeSections)).toBe(true);
+  expect(intakePageReady(9,{...answers,[key]:'x'.repeat(8001)},clinicalContextIntakeSections)).toBe(false);
+ }
+});
+test('staged context validation bounds each new narrative while preserving the legal directory submission rules',()=>{
+ const answers={...complete,legal_packet_version:LEGAL_PACKET_VERSION};
+ expect(validateIntake(answers,true,clinicalContextIntakeSections)).toBeNull();
+ for(const [key,label] of clinicalContextIntakeFields){
+  expect(validateIntake({...answers,[key]:'x'.repeat(8000)},false,clinicalContextIntakeSections)).toBeNull();
+  expect(validateIntake({...answers,[key]:'x'.repeat(8001)},false,clinicalContextIntakeSections)).toBe(label+' is too long.');
+ }
+ expect(validateIntake({...answers,legal_routing_answers:''},true,clinicalContextIntakeSections)).not.toBeNull();
+ expect(validateIntake({...answers,counseling_reason:'Not applicable'},true,clinicalContextIntakeSections)).toContain('What brings you to counseling');
 });

@@ -131,7 +131,7 @@ try{
   assert.ok(incomplete.error,'Incomplete draft must not become a submitted intake');
   const today=new Date().toISOString().slice(0,10), name='Fictional Patient A';
   // Patient A exercises the revised packet through actual authenticated storage;
-  // patient B below still exercises the currently released patient-facing wizard.
+  // patient B below exercises the revised patient-facing wizard end to end.
   const clinicalContext={family_household:'LOCAL-CONTEXT-HOUSEHOLD',social_supports:'LOCAL-CONTEXT-SUPPORTS',education_history:'LOCAL-CONTEXT-EDUCATION',employment_history:'LOCAL-CONTEXT-EMPLOYMENT',military_history:'LOCAL-CONTEXT-MILITARY',cultural_spiritual_factors:'LOCAL-CONTEXT-CULTURE',strengths_interests:'LOCAL-CONTEXT-STRENGTHS'};
   const complete={
     ...clinicalContext,
@@ -484,7 +484,7 @@ try{
   await fill('Phone number *','5550102');
   await fill('Contact email *','emr-local-patient-b@example.com');
   await pickRemaining();
-  await saveAndReopen(1,{full_name:'Fictional Browser Patient B',email:'emr-local-patient-b@example.com'});
+  await saveAndReopen(1,{full_name:'Fictional Browser Patient B',email:'emr-local-patient-b@example.com',legal_packet_version:'2026-11-29-directory-context-1'});
   assert.equal(await patientForm.getByLabel('Full legal name *',{exact:true}).inputValue(),'Fictional Browser Patient B');
   await tab(2).click();
   await fill('Emergency contact name *','Fictional Browser Contact');
@@ -606,7 +606,11 @@ try{
   await patientForm.getByRole('button',{name:'No checklist items to report',exact:true}).click();
   const traumaDefinition=JSON.parse(await readFile('lib/patient/trauma-history-definition.json','utf8'));
   const emptyTrauma={definition_version:traumaDefinition.version,selections:Object.fromEntries(traumaDefinition.groups.map(group=>[group.key,[]]))};
-  await saveAndReopen(9,{trauma_history:'Fictional dedicated trauma boundary',trauma_history_checklist:JSON.stringify(emptyTrauma)});
+  const browserContextLabels={family_household:'Current household, family, and important relationships',social_supports:'Friends, family, community, faith, or other supports',education_history:'Education, learning difficulties, or school concerns',employment_history:'Employment / occupation and current work concerns',military_history:'Military service / veteran status, if applicable',cultural_spiritual_factors:'Cultural, spiritual, religious, identity, or community factors important to your care',strengths_interests:'Personal strengths, interests, and coping resources'};
+  const browserClinicalContext=Object.fromEntries(Object.keys(browserContextLabels).map(key=>[key,'FICTIONAL-BROWSER-CONTEXT-'+key]));
+  for(const [key,label] of Object.entries(browserContextLabels))await reopenedNarrative(label).fill(browserClinicalContext[key]);
+  await saveAndReopen(9,{trauma_history:'Fictional dedicated trauma boundary',trauma_history_checklist:JSON.stringify(emptyTrauma),...browserClinicalContext});
+  for(const [key,label] of Object.entries(browserContextLabels))assert.equal(await reopenedNarrative(label).inputValue(),browserClinicalContext[key]);
   assert.equal(await reopenedNarrative('Significant trauma, abuse, loss, violence, or other adverse experiences you want your clinician to know about').inputValue(),'Fictional dedicated trauma boundary');
   assert.equal(await patientForm.locator('input[name^="trauma-checklist-"]:checked').count(),0);
   await tab(10).click();
@@ -699,6 +703,7 @@ try{
   assert.equal(bSource.source.accountId,b.id);
   assert.equal(bSource.source.status,'submitted');
   assert.equal(bSource.source.version,afterFinal.version);
+  assert.equal(bSource.source.questionnairePacketVersion,'2026-11-29-directory-context-1');
   assert.equal(Date.parse(bSource.source.submittedAt),Date.parse(afterFinal.submitted_at));
   assert.equal(bSource.sections.length,21);
   assert.equal(bSource.unmappedKeys.length,0);
@@ -728,6 +733,7 @@ try{
   assert.equal(bHistory.reviews[0].source_version,afterFinal.version);
   assert.equal(bHistory.reviews[0].source_status,'submitted');
   assert.equal(bHistory.reviews[0].clinical_answers.counseling_reason,'Fictional browser concern');
+  for(const [key,value] of Object.entries(browserClinicalContext))assert.equal(bHistory.reviews[0].clinical_answers[key],value,'Same patient browser context snapshot '+key);
   assert.equal(bHistory.reviews[0].clinician_notes.presenting,bObservation);
   for(const value of bProtected)assert.ok(!JSON.stringify(bHistory).includes(value),'Protected browser source crossed persisted BPS boundary');
   await page.reload();

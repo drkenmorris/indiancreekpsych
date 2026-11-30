@@ -19,25 +19,26 @@ import IntakeMedications from '@/app/components/IntakeMedications';
 import IntakeTreatmentHistory from '@/app/components/IntakeTreatmentHistory';
 import IntakeAssignmentDocuments from '@/app/components/IntakeAssignmentDocuments';
 import LegalSectionDocument from '@/app/components/LegalSectionDocument';
-import {LEGAL_PACKET_VERSION,prepareLegalDraft} from '@/lib/patient/legal-documents';
-import {costFields,intakeSections,clinicalContextIntakeSections,intakeSectionsForVersion,IntakeAnswers,IntakeRecord,validateIntake} from '@/lib/patient/intake';
+import {LEGAL_PACKET_VERSION,CLINICAL_CONTEXT_PACKET_VERSION,prepareLegalDraft} from '@/lib/patient/legal-documents';
+import {costFields,clinicalContextIntakeSections,intakeSectionsForVersion,IntakeAnswers,IntakeRecord,validateIntake} from '@/lib/patient/intake';
 
 export default function IntakeForm({userId,initial,defaults,preview=false}:{userId:string;initial:IntakeRecord|null;defaults:IntakeAnswers;preview?:boolean}){
  const supabase=useMemo(()=>preview?null:createClient(),[preview]);
- const [record,setRecord]=useState(initial),[answers,setAnswers]=useState<IntakeAnswers>(prepareLegalDraft(initial?.answers??defaults,initial?.status==='submitted'));
+ // New intakes use the expanded packet. Existing drafts keep their directory version;
+ // an already revised draft must never be downgraded or lose its signatures on reopen.
+ const packetVersion=!initial||initial.answers.legal_packet_version===CLINICAL_CONTEXT_PACKET_VERSION?CLINICAL_CONTEXT_PACKET_VERSION:LEGAL_PACKET_VERSION;
+ const [record,setRecord]=useState(initial),[answers,setAnswers]=useState<IntakeAnswers>(prepareLegalDraft(initial?.answers??defaults,initial?.status==='submitted',packetVersion));
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[dirty,setDirty]=useState(false);
  const [sectionIndex,setSectionIndex]=useState(0);
  const [previewSaved,setPreviewSaved]=useState<IntakeAnswers>({});
  const [previewPages,setPreviewPages]=useState<number[]>([]);
  const formRef=useRef<HTMLFormElement|null>(null);
  const submitted=!preview&&record?.status==='submitted';
- // Exercise the restored clinical fields in the non-persistent staff preview only.
- // Patient drafts and submitted legal packets retain their released layout until
- // database validation, versioned readback and clinical routing are accepted.
- const sections=submitted?intakeSectionsForVersion(record?.answers.legal_packet_version||''):preview?clinicalContextIntakeSections:intakeSections;
+ // The historical submitted layout is immutable; the active draft layout is version-specific.
+ const sections=submitted?intakeSectionsForVersion(record?.answers.legal_packet_version||''):preview?clinicalContextIntakeSections:intakeSectionsForVersion(packetVersion);
  const section=sections[sectionIndex];
  const page=sectionIndex+1;
- const savedAnswers=preview?previewSaved:record?prepareLegalDraft(record.answers,submitted):{};
+ const savedAnswers=preview?previewSaved:record?prepareLegalDraft(record.answers,submitted,packetVersion):{};
  const savedPages=preview?previewPages:record?.completed_pages??[];
  const requiredPages=sections.map((_,index)=>index+1).filter(number=>requiredIntakePage(number,savedAnswers[LEGAL_ROUTING_KEY]??''));
  const completed=sections.map((_,index)=>index+1).filter(number=>submitted?requiredPages.includes(number)||savedPages.includes(number):savedPages.includes(number)&&
@@ -60,7 +61,7 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
   setError('');
   if(preview){setPreviewSaved({...previewSaved,...Object.fromEntries(intakePageKeys(page,sections).map(key=>[key,answers[key]??'']))});setPreviewPages([...new Set([...previewPages,page])]);setMessage('Page marked complete in this preview only.');return;}
   if(!supabase){setError('Database connection unavailable.');return;}
-  const nextAnswers:IntakeAnswers={...savedAnswers,...(!submit?Object.fromEntries(intakePageKeys(page,sections).map(key=>[key,answers[key]??''])):{}),legal_packet_version:LEGAL_PACKET_VERSION};
+  const nextAnswers:IntakeAnswers={...savedAnswers,...(!submit?Object.fromEntries(intakePageKeys(page,sections).map(key=>[key,answers[key]??''])):{}),legal_packet_version:packetVersion};
   const invalid=validateIntake(nextAnswers,submit,sections);if(invalid){setError(invalid);return;}
   setBusy(true);
   try{
@@ -73,7 +74,7 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
  }
  function submit(e:FormEvent){e.preventDefault();if(preview){setMessage('Preview only: this form cannot be submitted. Start a new office intake to test secure saving.');return;}
   if(missingPage){setSectionIndex(missingPage-1);setError('Complete and save page '+missingPage+' before submitting.');return;}
-  const invalid=validateIntake({...savedAnswers,legal_packet_version:LEGAL_PACKET_VERSION},true,sections);if(invalid){setError(invalid);return;}setError('');setConfirm(true);}
+  const invalid=validateIntake({...savedAnswers,legal_packet_version:packetVersion},true,sections);if(invalid){setError(invalid);return;}setError('');setConfirm(true);}
  const next=()=>{setError('');setMessage('');setSectionIndex(i=>Math.min(i+1,sections.length-1));};
  const previous=()=>{setError('');setMessage('');setSectionIndex(i=>Math.max(i-1,0));};
 
@@ -87,8 +88,8 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
    </div>
   </section>
 
-  {record?.status==='draft'&&record.answers.legal_packet_version&&record.answers.legal_packet_version!==LEGAL_PACKET_VERSION&&<p className="intakePreviewNotice">The legal statements were revised. Review the current statements and re-enter the separate decisions, signatures and dates before submitting; other intake information is retained.</p>}
-  {preview&&<section className="intakePreviewNotice" role="status"><strong>Editable staff preview — testing only.</strong> Includes the staged optional clinical-context questions on page 9. Type into any field and switch sections. This page never stores answers or signatures; use fictional information only. Use <a href="/admin/intake-kiosk">Start office intake</a> to test real saving to Supabase.</section>}
+  {record?.status==='draft'&&record.answers.legal_packet_version&&record.answers.legal_packet_version!==packetVersion&&<p className="intakePreviewNotice">The legal statements were revised. Review the current statements and re-enter the separate decisions, signatures and dates before submitting; other intake information is retained.</p>}
+  {preview&&<section className="intakePreviewNotice" role="status"><strong>Editable staff preview — testing only.</strong> Includes the optional clinical-context questions on page 9. Type into any field and switch sections. This page never stores answers or signatures; use fictional information only. Use <a href="/admin/intake-kiosk">Start office intake</a> to test real saving to Supabase.</section>}
   {submitted&&<section className="intakeSubmittedNotice" role="status"><strong>This questionnaire was submitted on {record?.submitted_at?new Date(record.submitted_at).toLocaleDateString():'an earlier date'}.</strong> Signed submissions are intentionally locked to protect the original record. To make a correction or complete a new questionnaire, contact the practice at 913-636-5657.</section>}
 
   <fieldset disabled={busy||submitted} className="appointmentPanel intakeSectionCard" aria-labelledby="intake-current-section">
@@ -101,7 +102,7 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
    {section.title==='Separate authorization for psychotherapy notes'&&<p className="intakeHelp">This optional authorization is intentionally separate from the general release because psychotherapy notes receive additional privacy protection.</p>}
 
    {sectionIndex>=10&&answers[LEGAL_ROUTING_KEY]&&<p className="intakeHelp"><strong>Page 10 guide:</strong> {legalRoutingResults(answers[LEGAL_ROUTING_KEY])?.find(f=>f.section===section.title)?.status||'Office review needed'}. <button type="button" onClick={()=>setSectionIndex(9)}>Return to the form directory</button></p>}
-   <LegalSectionDocument sectionTitle={section.title} version={submitted?(record?.answers.legal_packet_version||'legacy-unversioned'):LEGAL_PACKET_VERSION}/>
+   <LegalSectionDocument sectionTitle={section.title} version={submitted?(record?.answers.legal_packet_version||'legacy-unversioned'):packetVersion}/>
    <div className="intakeFields">{section.title==='Safety and risk screening'?<IntakeRiskScreening answers={answers} onChange={update} readOnly={submitted} disabled={busy}/>:section.fields.map(field=>{
     const [key,label,type]=field;if(type==='dsm-version')return null;if(showCommunication&&communicationFieldKeys.includes(key))return null;const required=field.length>3&&field[3];const options=(field.length>4?field[4]:[])??[];const cost=costFields.includes(key);
     if(type==='legal-routing')return <div key={key} className="intakeWide"><IntakeLegalDirectory value={answers[key]??''} onChange={v=>update(key,v)} onOpen={page=>setSectionIndex(page-1)} readOnly={submitted} preview={preview} pageStatus={number=>completed.includes(number)?'saved':requiredPages.includes(number)?'required':'optional'}/></div>;
@@ -117,7 +118,7 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
     </label>{cost&&<label className="checkRow"><input type="checkbox" checked={answers[key]==='I don’t know'} onChange={e=>update(key,e.target.checked?'I don’t know':'')}/> I don’t know</label>}</div>;
    })}</div>
   </fieldset>
-  {sectionIndex>=10&&<LegalFormCopy sectionTitle={section.title} answers={answers} submitted={submitted} version={submitted?(record?.answers.legal_packet_version||'legacy-unversioned'):LEGAL_PACKET_VERSION} reference={record?`Patient account intake ${userId} / version ${record.version}`:'Draft / non-saving preview'} submittedAt={record?.submitted_at}/> }
+  {sectionIndex>=10&&<LegalFormCopy sectionTitle={section.title} answers={answers} submitted={submitted} version={submitted?(record?.answers.legal_packet_version||'legacy-unversioned'):packetVersion} reference={record?`Patient account intake ${userId} / version ${record.version}`:'Draft / non-saving preview'} submittedAt={record?.submitted_at}/> }
   {sectionIndex===1&&<IntakeAssignmentDocuments patientId={userId} preview={preview} readOnly={submitted} disabled={busy} onBusy={setBusy}/>}
   {showCommunication&&<IntakeCommunicationPreferences answers={answers} onChange={update} disabled={busy||submitted}/>}
 

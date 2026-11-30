@@ -156,11 +156,27 @@ test('staff-only staged preview renders all restored context narratives and comp
  for(const [key,label] of clinicalContextIntakeFields)
   expect(screen.getByRole('textbox',{name:label})).toHaveProperty('value','Fictional preview '+key);
 });
-test('released patient form does not activate staged clinical context fields',()=>{
- render(<IntakeForm userId="fictional-patient" initial={null} defaults={complete}/>);
+test('new patient form activates all seven optional fields in the revised layout',async()=>{
+ render(<IntakeForm userId="fictional-patient" initial={null} defaults={{...complete,trauma_history:'Not applicable'}}/>);
  fireEvent.click(screen.getByRole('tab',{name:'9'}));
- for(const [,label] of clinicalContextIntakeFields)
-  expect(screen.queryByRole('textbox',{name:label})).toBeNull();
+ for(const [key,label] of clinicalContextIntakeFields){
+  const field=screen.getByRole('textbox',{name:label});
+  fireEvent.change(field,{target:{value:'Fictional '+key}});
+  expect(field).toHaveProperty('value','Fictional '+key);
+ }
+ expect(mock.save).not.toHaveBeenCalled();
+});
+test('existing directory draft and revised draft reopen in their own layouts without dropping saved signatures',()=>{
+ const initial={patient_id:'fictional-patient',status:'draft' as const,version:4,updated_at:'2026-11-30T00:00:00Z',submitted_at:null,completed_pages:[9,11],answers:{...complete,legal_packet_version:LEGAL_PACKET_VERSION}};
+ const view=render(<IntakeForm userId="fictional-patient" initial={initial} defaults={{}}/>);
+ fireEvent.click(screen.getByRole('tab',{name:'9'}));
+ for(const [,label] of clinicalContextIntakeFields)expect(screen.queryByRole('textbox',{name:label})).toBeNull();
+ view.unmount();
+ render(<IntakeForm userId="fictional-patient" initial={{...initial,answers:{...initial.answers,legal_packet_version:clinicalContextIntakePacketVersion,family_household:'Fictional saved household'}}} defaults={{}}/>);
+ fireEvent.click(screen.getByRole('tab',{name:'9'}));
+ expect(screen.getByRole('textbox',{name:clinicalContextIntakeFields[0][1]})).toHaveProperty('value','Fictional saved household');
+ fireEvent.click(screen.getByRole('tab',{name:'11'}));
+ expect(screen.getByLabelText('Electronic signature for informed treatment consent (if Yes)')).toHaveProperty('value',complete.treatment_signature);
  expect(mock.save).not.toHaveBeenCalled();
 });
 

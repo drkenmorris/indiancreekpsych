@@ -1,4 +1,4 @@
-import {intakeSections,type IntakeAnswers,validateIntake} from './intake';
+import {intakeSections,clinicalContextIntakeKeys,type IntakeField,type IntakeAnswers,validateIntake} from './intake';
 import {LEGAL_ROUTING_KEY,LEGAL_ROUTING_DEFINITION,parseLegalRouting,validateLegalRouting} from './legal-routing';
 import {hasMedication,parseMedications,validateMedications} from './medications';
 import {hasTreatmentEntry,parseTreatmentHistory,validateTreatmentHistory} from './treatment-history';
@@ -30,10 +30,12 @@ export function narrativeMayBeSkipped(key:string,answers:IntakeAnswers){
  return !Object.entries(disclosureFields).some(([page,fields])=>fields.includes(key)&&answers[legalForms.find(form=>form.page===Number(page))!.choice]==='Yes');
 }
 
-export function intakePageKeys(page:number){return intakeSections[page-1].fields.map(([key])=>key);}
+type IntakePageLayout=readonly {fields:readonly IntakeField[]}[];
+const optionalContextKeys=new Set<string>(clinicalContextIntakeKeys);
+export function intakePageKeys(page:number,sections:IntakePageLayout=intakeSections){return sections[page-1].fields.map(([key])=>key);}
 
-export function intakePageReady(page:number,answers:IntakeAnswers){
- const section=intakeSections[page-1];
+export function intakePageReady(page:number,answers:IntakeAnswers,sections:IntakePageLayout=intakeSections){
+ const section=sections[page-1];
  if(!section)return false;
  if(page===10)return !validateLegalRouting(answers[LEGAL_ROUTING_KEY]??'',true);
  const legal=legalForms.find(form=>form.page===page);
@@ -43,13 +45,17 @@ export function intakePageReady(page:number,answers:IntakeAnswers){
    .some(key=>!answers[key]?.trim()||answers[key]===NOT_APPLICABLE))return false;
  }
  const skipInsurance=page===3&&answers.insurance_coverage!=='insured';
- const pageAnswers=Object.fromEntries(intakePageKeys(page).map(key=>[key,answers[key]??'']));
- if(validateIntake({...pageAnswers,date_of_birth:answers.date_of_birth??''},false))return false;
+ const pageAnswers=Object.fromEntries(intakePageKeys(page,sections).map(key=>[key,answers[key]??'']));
+ if(validateIntake({...pageAnswers,date_of_birth:answers.date_of_birth??''},false,sections))return false;
  try{
   return section.fields.every(([key,,type,required])=>{
    const value=answers[key]?.trim()??'';
    if(skipInsurance&&key!=='insurance_coverage')return true;
    if(type==='textarea'){
+    // The seven restored context narratives are genuinely optional; a patient
+    // may leave them blank without losing the ability to save the trauma page.
+    // Existing clinical and legal narratives retain their existing rules.
+    if(!required&&optionalContextKeys.has(key)&&!value)return true;
     if(key==='medication_allergy_notes'&&answers.medication_allergy_status==='No known medication allergies')return !value;
     if(legal&&page>=17&&answers[legal.choice]!==legal.positive)return true;
     if(key==='part2_purpose_details'&&answers.part2_purpose!=='Specific purpose')return true;

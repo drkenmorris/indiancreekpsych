@@ -193,6 +193,19 @@ function totp(secret,now=Date.now()) {
   const digest=createHmac('sha1',Buffer.from(bytes)).update(counter).digest();
   return String((digest.readUInt32BE(digest[digest.length-1]&15)&0x7fffffff)%1000000).padStart(6,'0');
 }
+// Revised active questionnaire must be exercised on a genuinely fresh hosted intake.
+const hostedContextPacket='2026-11-29-directory-context-1';
+const hostedContextLabels={
+  family_household:'Current household, family, and important relationships',
+  social_supports:'Friends, family, community, faith, or other supports',
+  education_history:'Education, learning difficulties, or school concerns',
+  employment_history:'Employment / occupation and current work concerns',
+  military_history:'Military service / veteran status, if applicable',
+  cultural_spiritual_factors:'Cultural, spiritual, religious, identity, or community factors important to your care',
+  strengths_interests:'Personal strengths, interests, and coping resources'
+};
+const hostedContextAnswers=fixture=>Object.fromEntries(Object.keys(hostedContextLabels).map(key=>[key,fixture.marker+' context '+key]));
+const hostedProtectedMarkers=['FICTIONAL-BROWSER-INSURANCE','Fictional medication allergy boundary','Fictional non-medication allergy boundary','Fictional dedicated trauma boundary'];
 // Opt-in fresh source submission, never a seeded submitted intake.
 function sourceSubmissionConfig(e,reviewFixture,patientFixture) {
   if(e.EMR_ACCEPTANCE_SOURCE_SUBMIT===undefined||e.EMR_ACCEPTANCE_SOURCE_SUBMIT==='false')return null;
@@ -200,6 +213,7 @@ function sourceSubmissionConfig(e,reviewFixture,patientFixture) {
   verifyIsolationApproval(e);
   assert.ok(reviewFixture,'Browser submission requires the separately approved fictional review fixture');
   assert.equal(e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION,'22','21 page saves plus final submission expected');
+  assert.equal(e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,hostedContextPacket,'Fresh hosted intake must use the revised active packet');
   const email=e.EMR_ACCEPTANCE_SOURCE_EMAIL,password=e.EMR_ACCEPTANCE_SOURCE_PASSWORD;
   assert.match(email,/^emr-acceptance-source-[a-z0-9-]+@example\.com$/);
   assert.notEqual(email,e.EMR_ACCEPTANCE_CLINICIAN_EMAIL);
@@ -388,7 +402,10 @@ async function submitHostedSource({patientPage,fixture,readPatient,verifyPage,ve
   await patientForm.getByRole('button',{name:'No checklist items to report',exact:true}).click();
   const traumaDefinition=JSON.parse(await readFile('lib/patient/trauma-history-definition.json','utf8'));
   const emptyTrauma={definition_version:traumaDefinition.version,selections:Object.fromEntries(traumaDefinition.groups.map(group=>[group.key,[]]))};
-  await saveAndReopen(9,{trauma_history:'Fictional dedicated trauma boundary',trauma_history_checklist:JSON.stringify(emptyTrauma)});
+  const contextAnswers=hostedContextAnswers(fixture);
+  for(const [key,label] of Object.entries(hostedContextLabels))await reopenedNarrative(label).fill(contextAnswers[key]);
+  await saveAndReopen(9,{trauma_history:'Fictional dedicated trauma boundary',trauma_history_checklist:JSON.stringify(emptyTrauma),...contextAnswers});
+  for(const [key,label] of Object.entries(hostedContextLabels))assert.equal(await reopenedNarrative(label).inputValue(),contextAnswers[key]);
   assert.equal(await reopenedNarrative('Significant trauma, abuse, loss, violence, or other adverse experiences you want your clinician to know about').inputValue(),'Fictional dedicated trauma boundary');
   assert.equal(await patientForm.locator('input[name^="trauma-checklist-"]:checked').count(),0);
   await tab(10).click();
@@ -462,6 +479,8 @@ async function submitHostedSource({patientPage,fixture,readPatient,verifyPage,ve
   assert.equal(afterFinal.patient_id,fixture.account);
   assert.ok(Number.isFinite(Date.parse(afterFinal.submitted_at)));
   assert.deepEqual(afterFinal.answers,beforeFinal.answers);
+  assert.equal(afterFinal.answers.legal_packet_version,hostedContextPacket);
+  for(const [key,value] of Object.entries(contextAnswers))assert.equal(afterFinal.answers[key],value);
   assert.deepEqual(afterFinal.completed_pages,beforeFinal.completed_pages);
   await patientPage.reload();
   await tabs.waitFor({state:'visible'});
@@ -1084,16 +1103,16 @@ if(process.argv.includes('--self-test')) {
   assert.throws(()=>verifyTarget({...target,source:{...target.source,status:'draft'}}));
   assert.throws(()=>verifyTarget({...target,source:{...target.source,version:3}}));
   console.log('26 separate fictional patient identity, verified linked target and RLS guard checks passed; no hosted requests performed.');
-  const sourceApproval={...e,EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION:'22',EMR_ACCEPTANCE_SOURCE_SUBMIT:'true',EMR_ACCEPTANCE_SOURCE_EMAIL:'emr-acceptance-source-fixture@example.com',EMR_ACCEPTANCE_SOURCE_PASSWORD:'fictional',EMR_ACCEPTANCE_ISOLATION_APPROVAL:e.EMR_ACCEPTANCE_DEPLOYMENT_ID+':'+e.EMR_ACCEPTANCE_EXPECTED_SHA+':'+ref};
+  const sourceApproval={...e,EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION:'22',EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION:hostedContextPacket,EMR_ACCEPTANCE_SOURCE_SUBMIT:'true',EMR_ACCEPTANCE_SOURCE_EMAIL:'emr-acceptance-source-fixture@example.com',EMR_ACCEPTANCE_SOURCE_PASSWORD:'fictional',EMR_ACCEPTANCE_ISOLATION_APPROVAL:e.EMR_ACCEPTANCE_DEPLOYMENT_ID+':'+e.EMR_ACCEPTANCE_EXPECTED_SHA+':'+ref};
   const sourceFixture={account:'00000000-0000-4000-8000-000000000009',marker:'FICTIONAL-EMR-ACCEPTANCE-'+'a'.repeat(32)};
   assert.equal(sourceSubmissionConfig(e,null,null),null);
   assert.equal(sourceSubmissionConfig({...sourceApproval,EMR_ACCEPTANCE_SOURCE_SUBMIT:'false'},null,null),null);
   assert.equal(sourceSubmissionConfig(sourceApproval,sourceFixture,null).account,sourceFixture.account);
-  for(const [key,value] of [['EMR_ACCEPTANCE_SOURCE_SUBMIT','yes'],['EMR_ACCEPTANCE_SOURCE_EMAIL','real@example.com'],['EMR_ACCEPTANCE_SOURCE_PASSWORD',''],['EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION','21'],['EMR_ACCEPTANCE_ISOLATION_APPROVAL','wrong']])assert.throws(()=>sourceSubmissionConfig({...sourceApproval,[key]:value},sourceFixture,null));
+  for(const [key,value] of [['EMR_ACCEPTANCE_SOURCE_SUBMIT','yes'],['EMR_ACCEPTANCE_SOURCE_EMAIL','real@example.com'],['EMR_ACCEPTANCE_SOURCE_PASSWORD',''],['EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION','21'],['EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION','2026-11-02-directory-1'],['EMR_ACCEPTANCE_ISOLATION_APPROVAL','wrong']])assert.throws(()=>sourceSubmissionConfig({...sourceApproval,[key]:value},sourceFixture,null));
   assert.throws(()=>sourceSubmissionConfig(sourceApproval,null,null));
   assert.throws(()=>sourceSubmissionConfig(sourceApproval,sourceFixture,{account:sourceFixture.account,email:'other@example.com'}));
   assert.throws(()=>sourceSubmissionConfig(sourceApproval,sourceFixture,{account:'different',email:sourceApproval.EMR_ACCEPTANCE_SOURCE_EMAIL}));
-  console.log('11 hosted source submission opt-in, fixture and isolation checks passed; no hosted requests performed.');
+  console.log('12 hosted source submission opt-in, active packet, fixture and isolation checks passed; no hosted requests performed.');
 
   const recurringEnv={...write,EMR_ACCEPTANCE_RECURRING_BOOKING:'true',EMR_ACCEPTANCE_SCHEDULE_MARKER:'FICTIONAL-EMR-SCHEDULE-'+'b'.repeat(32),EMR_ACCEPTANCE_SCHEDULE_FIRST_DATE:'2027-01-05',EMR_ACCEPTANCE_SCHEDULE_TIME:'10:00'};
   assert.equal(recurringBookingConfig(e),null);
@@ -1477,6 +1496,17 @@ if(process.argv.includes('--self-test')) {
       const before=await read(bps);
       verifyHostedBpsBoundary({status:before.status,cacheControl:before.cache},200);
       verifyFreshReviewFixture(before.body,e,writeFixture);
+      if(sourceFixture){
+        for(const [key,value] of Object.entries(hostedContextAnswers(sourceFixture))){
+          const matches=before.body.sections.flatMap(section=>section.fields.filter(field=>field.key===key).map(field=>({section,field})));
+          assert.equal(matches.length,1,'Exactly one revised source field: '+key);
+          assert.equal(matches[0].section.disposition,'clinical');
+          assert.equal(matches[0].field.sourceOnly,false);
+          assert.equal(matches[0].field.reported,true);
+          assert.equal(matches[0].field.value,value);
+        }
+        for(const value of hostedProtectedMarkers)assert.ok(!JSON.stringify(before.body).includes(value),'Protected source leaked into general BPS projection');
+      }
       await page.getByText('Submitted intake (immutable source)',{exact:true}).waitFor();
       await page.getByText(writeFixture.marker,{exact:true}).waitFor({state:'attached'});
       const chart={id:e.EMR_ACCEPTANCE_CHART_ID.toLowerCase()};
@@ -1532,6 +1562,10 @@ if(process.argv.includes('--self-test')) {
       assert.equal(review.current_source_snapshot_verified,true);
       assert.deepEqual(review.clinician_notes,{presenting:note,treatment:'',medical:'',safety:'',family:'',goals:'',limitations:''});
       assert.equal(review.clinical_answers.counseling_reason,writeFixture.marker);
+      if(sourceFixture){
+        for(const [key,value] of Object.entries(hostedContextAnswers(sourceFixture)))assert.equal(review.clinical_answers[key],value,'Revised snapshot field: '+key);
+        for(const value of hostedProtectedMarkers)assert.ok(!JSON.stringify(review).includes(value),'Protected source leaked into immutable BPS snapshot');
+      }
       const summary=await read(bps+'&summary=1');
       verifyHostedBpsBoundary({status:summary.status,cacheControl:summary.cache},200);
       verifySubmittedSummary(summary.body,e.EMR_ACCEPTANCE_CHART_ID,Number(e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION),e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,true);
@@ -1597,6 +1631,37 @@ if(process.argv.includes('--self-test')) {
               await entry.locator('[data-edit-medication]').click();
               assert.equal(await page.locator('form[data-action="'+action+'"] input[name="medication"]').inputValue(),marker);
               assert.equal(await page.locator('form[data-action="'+action+'"] input[name="dosage"]').inputValue(),writeFixture.marker+' amount');
+            };
+          }else if(sourceFixture&&['family_origin','developmental_personal'].includes(subpage)){
+            const family=subpage==='family_origin';
+            const key=family?'other_notes':'source_notes',label=family?'family-of-origin':'developmental-history';
+            const expected=hostedContextAnswers(sourceFixture);
+            const allowed=family?['family_household','social_supports']:Object.keys(expected);
+            const field=form.locator('textarea[name="'+key+'"]');
+            await field.waitFor({state:'attached'});
+            assert.equal(await field.inputValue(),'','Fresh fictional destination note required');
+            const place=page.getByRole('button',{name:'Place patient-reported source references in blank '+label+' draft notes',exact:true});
+            await place.click();
+            await page.getByText('Patient report placed in the unsaved original '+label+' draft.',{exact:false}).waitFor();
+            const attributed=await field.inputValue();
+            assert.ok(attributed.startsWith('Unverified patient-reported website intake, version '+e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION+', submitted '));
+            assert.ok(attributed.includes('Clinician review required.'));
+            for(const [contextKey,value] of Object.entries(expected)){
+              assert.equal(attributed.includes(value),allowed.includes(contextKey),'Exact hosted source routing: '+contextKey);
+              if(allowed.includes(contextKey))assert.ok(attributed.split('\n').some(line=>line.startsWith('Patient-reported ')&&line.endsWith(': '+value)));
+            }
+            for(const value of hostedProtectedMarkers)assert.ok(!attributed.includes(value));
+            assert.deepEqual(await readChart(),before,'Source placement is unsaved until explicit clinician save');
+            verifyRecord=record=>assert.equal(record.notes[key],attributed);
+            verifyReopened=async()=>{
+              await field.waitFor({state:'attached'});
+              assert.equal(await field.inputValue(),attributed,'Patient-attributed note survives independent reload');
+              const persisted=await readChart();
+              await place.click();
+              await page.getByText('Existing clinician draft notes were preserved.',{exact:false}).waitFor();
+              assert.equal(await field.inputValue(),attributed,'Repeated placement cannot overwrite clinician notes');
+              assert.deepEqual(await readChart(),persisted,'Repeated placement cannot persist a mutation');
+              console.log('Hosted same-patient explicit source placement, separate save, readback and reopen passed: '+subpage);
             };
           }else{
             const details=form.locator('details').filter({has:page.locator('textarea')}).first();

@@ -2,7 +2,7 @@ import {riskScreeningFields,riskScreeningTitle} from './risk-screening';
 import {DSM_INTAKE_VERSION_KEY,validateDsmVersion} from '../clinical-tests/dsm/entry-choice';
 import {LEGAL_ROUTING_KEY,validateLegalRouting,parseLegalRouting} from './legal-routing';
 import {TRAUMA_CHECKLIST_KEY,validateTraumaHistory} from './trauma-history';
-import {validateLegalDates} from './legal-documents';
+import {validateLegalDates,CLINICAL_CONTEXT_PACKET_VERSION,isDirectoryLegalPacketVersion} from './legal-documents';
 import {MEDICAL_SUBSTANCE_KEY,validateMedicalSubstance} from './medical-substance';
 import {MEDICATION_ENTRIES_KEY,validateMedications,validateMedicationAllergies,allergyStatuses} from './medications';
 import {TREATMENT_HISTORY_KEY,validateTreatmentHistory} from './treatment-history';
@@ -183,14 +183,14 @@ const originalIntakeSections:{title:string;description?:string;fields:readonly I
 export const communicationFields=originalIntakeSections[9].fields;
 export const communicationFieldKeys=communicationFields.map(field=>field[0]);
 export const intakeSections=[originalIntakeSections[0],{...originalIntakeSections[1],fields:[...originalIntakeSections[1].fields,...communicationFields]},...originalIntakeSections.slice(2,9),{...originalIntakeSections[9],title:'Legal forms directory and questionnaire',description:'Answer the questions to see which forms apply. Required practice steps come first, followed by conditional and optional forms.',fields:[[LEGAL_ROUTING_KEY,'Legal forms questionnaire','legal-routing',true] as const]},...[10,11,15,20,12,13,14,16,17,18,19].map((i,index)=>index===10?{...originalIntakeSections[i],fields:[...originalIntakeSections[i].fields,[DSM_INTAKE_VERSION_KEY,'DSM questionnaire version','dsm-version',false] as const]}:originalIntakeSections[i])];
-export function intakeSectionsForVersion(version:string){return version==='2026-11-02-directory-1'?intakeSections:originalIntakeSections;}
+export function intakeSectionsForVersion(version:string){return version===clinicalContextIntakePacketVersion?clinicalContextIntakeSections:version==='2026-11-02-directory-1'?intakeSections:originalIntakeSections;}
 
 // The next clinical-context layout is deliberately staged separately from the
 // released legal packet. Never change a submitted packet's question inventory
 // in place: its original field order, labels and source receipts must survive.
 // Activate this layout only with matching patient save/readback, clinical source
 // topology and original-BPS draft-transfer support for a distinct packet version.
-export const clinicalContextIntakePacketVersion='2026-11-29-directory-context-1';
+export const clinicalContextIntakePacketVersion=CLINICAL_CONTEXT_PACKET_VERSION;
 export const clinicalContextIntakeKeys=[
  'family_household','social_supports','education_history','employment_history',
  'military_history','cultural_spiritual_factors','strengths_interests'
@@ -213,17 +213,17 @@ export const intakeKeys=intakeSections.flatMap(section=>section.fields.map(field
 export const requiredIntakeKeys=intakeSections.flatMap(section=>section.fields.filter(field=>field[3]).map(field=>field[0]));
 
 // Explicit staged layout selection leaves the released legal packet and old submissions unchanged.
-export function validateIntake(answers:IntakeAnswers,submit:boolean,sections:readonly {fields:readonly IntakeField[]}[]=intakeSections){
+export function validateIntake(answers:IntakeAnswers,submit:boolean,sections:readonly {fields:readonly IntakeField[]}[]=answers.legal_packet_version===clinicalContextIntakePacketVersion?clinicalContextIntakeSections:intakeSections){
  const dsmError=validateDsmVersion(answers[DSM_INTAKE_VERSION_KEY],answers.date_of_birth);if(dsmError)return dsmError;
  for(const section of sections)for(const f of section.fields){
   const value=answers[f[0]]??'';
   if(f[0]!==TRAUMA_CHECKLIST_KEY&&f[0]!==TREATMENT_HISTORY_KEY&&f[0]!==MEDICATION_ENTRIES_KEY&&f[0]!==MEDICAL_SUBSTANCE_KEY&&value.length>8000)return `${f[1]} is too long.`;
-  if(submit&&f[3]&&!(f[0]===LEGAL_ROUTING_KEY&&answers.legal_packet_version!=='2026-11-02-directory-1')&&!value.trim())return `Please complete: ${f[1]}.`;
+  if(submit&&f[3]&&!(f[0]===LEGAL_ROUTING_KEY&&!isDirectoryLegalPacketVersion(answers.legal_packet_version))&&!value.trim())return `Please complete: ${f[1]}.`;
   // Required clinical narratives may not be replaced with the new UI's
   // 'Not applicable' marker, including when saved through the API directly.
   if(submit&&f[2]==='textarea'&&f[3]&&value.trim().toLowerCase()==='not applicable')return `Please describe: ${f[1]}.`;
  }
- const routingError=validateLegalRouting(answers[LEGAL_ROUTING_KEY]??'',submit&&answers.legal_packet_version==='2026-11-02-directory-1');if(routingError)return routingError;
+ const routingError=validateLegalRouting(answers[LEGAL_ROUTING_KEY]??'',submit&&isDirectoryLegalPacketVersion(answers.legal_packet_version));if(routingError)return routingError;
  const traumaError=validateTraumaHistory(answers[TRAUMA_CHECKLIST_KEY]??'');if(traumaError)return traumaError;
  const signatureDateError=validateLegalDates(answers);if(signatureDateError)return signatureDateError;
  const medicalError=validateMedicalSubstance(answers[MEDICAL_SUBSTANCE_KEY]??'');if(medicalError)return medicalError;
@@ -235,7 +235,7 @@ export function validateIntake(answers:IntakeAnswers,submit:boolean,sections:rea
  for(const k of costFields){const v=answers[k];if(v&&v!=='I don’t know'&&(!/^\d+(\.\d{1,2})?$/.test(v)||Number(v)<0||(k==='coinsurance'&&Number(v)>100)))return k==='coinsurance'?'Coinsurance must be between 0 and 100, or choose I don’t know.':'Enter a non-negative amount, or choose I don’t know.';}
  if(submit){
   const routing=parseLegalRouting(answers[LEGAL_ROUTING_KEY]??'');
-  if(answers.legal_packet_version==='2026-11-02-directory-1')for(const [question,decision] of [['telehealth','telehealth_choice'],['electronic','electronic_choice'],['representative','representative_signer']])if(routing?.[question]==='Yes'&&!answers[decision]?.trim())return 'Review the form for your selected '+question+' situation; choose a decision or request office discussion.';
+  if(isDirectoryLegalPacketVersion(answers.legal_packet_version))for(const [question,decision] of [['telehealth','telehealth_choice'],['electronic','electronic_choice'],['representative','representative_signer']])if(routing?.[question]==='Yes'&&!answers[decision]?.trim())return 'Review the form for your selected '+question+' situation; choose a decision or request office discussion.';
   const signedFor=(choice:string,yes:string,signature:string,date:string,label:string)=>{
    if(answers[choice]!==yes)return null;
    if(!answers[signature]?.trim()||!answers[date]?.trim())return `Please sign and date the ${label} form.`;

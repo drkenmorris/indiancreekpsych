@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {isDirectoryLegalPacketVersion} from '@/lib/patient/legal-documents';
 import {bpsSectionClassification,approvedBpsQuestionSection,validBpsQuestionnaireTopology,bpsNoteDomains,emptyBpsNotes,mapSavedBpsReportedFields,bpsVisibleSourceKeys,sanitizeBpsClinicianNotes,validBpsTimestamp,bpsTimestampInstantNanoseconds,equalBpsTimestampInstants,validBpsSubmissionChronology,validBpsReviewChronology,validBpsHistoricalSourceBoundary,hasIndependentBpsReviewNote,type BpsNotes} from '@/lib/emr/intake-bps';
 type Field={key:string;label:string;type:string;value:string;sourceOnly?:boolean;reported?:boolean};
 type Section={title:string;domain:string;disposition:'clinical'|'separate-review'|'reference';fields:Field[];answered:number};
@@ -118,7 +119,7 @@ export default function PatientBpsIntakeReview({patientId:requestedPatientId}:{p
    // Never trust a malformed or future questionnaire layout marker even when
    // the source revision and timestamps appear valid.
    (source.questionnairePacketVersion!=null&&source.questionnairePacketVersion!=='2026-10-11'&&
-    source.questionnairePacketVersion!=='2026-11-02-directory-1')||
+    !isDirectoryLegalPacketVersion(source.questionnairePacketVersion))||
    // A supplied answer fingerprint is a clinical source-integrity receipt.
    // Never display a packet carrying a malformed or contradictory receipt,
    // even when the 21 section titles and source revision otherwise look valid.
@@ -236,7 +237,7 @@ export default function PatientBpsIntakeReview({patientId:requestedPatientId}:{p
   // section for the newer legal-directory section while preserving every
   // individual field's approved domain. Reject that packet before presenting
   // patient statements or permitting an append-only clinician attestation.
-  const directoryPacket=source.questionnairePacketVersion==='2026-11-02-directory-1';
+  const directoryPacket=isDirectoryLegalPacketVersion(source.questionnairePacketVersion);
   const hasDirectory=seenSectionTitles.has('Legal forms directory and questionnaire');
   const hasCommunications=seenSectionTitles.has('Communication and confidential-contact preferences');
   if(directoryPacket?(!hasDirectory||hasCommunications):(!hasCommunications||hasDirectory))

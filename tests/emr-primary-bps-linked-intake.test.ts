@@ -877,7 +877,7 @@ test.each([
   const nav=dom.window.document.querySelector(
    'nav[aria-label="Dedicated reconciliation for selected original BPS page"]'
   );
-  const destinations=Array.from(nav?.querySelectorAll('a')||[]).map(a=>new URL(a.href));
+  const destinations=Array.from(nav?.querySelectorAll('a')||[]).map(a=>new URL((a as HTMLAnchorElement).href));
   expect(destinations.map(url=>url.searchParams.get('review'))).toEqual(anchors);
   expect(destinations.every(url=>url.pathname==='/emr/patients'&&
    url.searchParams.get('patient')===secondPatient&&

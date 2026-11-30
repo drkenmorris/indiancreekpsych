@@ -130,8 +130,12 @@ try{
   const incomplete=await a.client.from('patient_intakes').update({status:'submitted'}).eq('patient_id',a.id).eq('version',draft.version).select().single();
   assert.ok(incomplete.error,'Incomplete draft must not become a submitted intake');
   const today=new Date().toISOString().slice(0,10), name='Fictional Patient A';
+  // Patient A exercises the revised packet through actual authenticated storage;
+  // patient B below still exercises the currently released patient-facing wizard.
+  const clinicalContext={family_household:'LOCAL-CONTEXT-HOUSEHOLD',social_supports:'LOCAL-CONTEXT-SUPPORTS',education_history:'LOCAL-CONTEXT-EDUCATION',employment_history:'LOCAL-CONTEXT-EMPLOYMENT',military_history:'LOCAL-CONTEXT-MILITARY',cultural_spiritual_factors:'LOCAL-CONTEXT-CULTURE',strengths_interests:'LOCAL-CONTEXT-STRENGTHS'};
   const complete={
-    legal_packet_version:'2026-11-02-directory-1',
+    ...clinicalContext,
+    legal_packet_version:'2026-11-29-directory-context-1',
     legal_routing_answers:JSON.stringify({version:'1.0.0',answers:{telehealth:'No',electronic:'No',minor:'No',representative:'No',release:'No',part2:'No',sud_notes:'No',psychotherapy_notes:'No'}}),
     full_name:name,date_of_birth:'1990-01-01',address:'1 Example St',city:'Example',state:'KS',postal_code:'66000',phone:'5550100',email:'emr-local-patient-a@example.com',
     insurance_coverage:'self-pay',insurance_notes:'LOCAL-INSURANCE-ONLY',
@@ -232,6 +236,8 @@ try{
   assert.equal(review.clinician_note_domains_complete,true);assert.equal(review.current_source_snapshot_verified,true);
   assert.deepEqual(review.clinician_notes,notes);
   assert.equal(review.clinical_answers.counseling_reason,complete.counseling_reason);
+  for(const [key,value] of Object.entries(clinicalContext))assert.equal(review.clinical_answers[key],value,'Revised packet clinical snapshot preserves '+key);
+  console.log('Revised questionnaire seven clinical context fields independently read back from immutable clinician review.');
   for(const value of hiddenValues)assert.ok(!JSON.stringify(reopened).includes(value),'Protected source value crossed persisted BPS boundary');
   const summaryAfter=await req(admin,summaryUrl);
   assert.equal(summaryAfter.status,200);assert.equal((await summaryAfter.json()).currentVersionReviewed,true);
@@ -279,6 +285,12 @@ try{
     assert.equal(await overlay.locator(':scope > details > ol > li').count(),21);
     if(subpage==='symptoms'){
       await context.getByText(complete.counseling_reason,{exact:true}).waitFor({state:'visible'});
+    }
+    if(subpage==='family_origin'){
+      for(const key of ['family_household','social_supports'])await context.getByText(clinicalContext[key],{exact:true}).waitFor({state:'visible'});
+    }
+    if(subpage==='developmental_personal'){
+      for(const key of ['education_history','employment_history','military_history','cultural_spiritual_factors','strengths_interests'])await context.getByText(clinicalContext[key],{exact:true}).waitFor({state:'visible'});
     }
     for(const value of hiddenValues)assert.ok(!(await overlay.textContent()).includes(value),'Protected source leaked into original BPS '+subpage);
     const expectedReconciliation={

@@ -20,7 +20,7 @@ import IntakeTreatmentHistory from '@/app/components/IntakeTreatmentHistory';
 import IntakeAssignmentDocuments from '@/app/components/IntakeAssignmentDocuments';
 import LegalSectionDocument from '@/app/components/LegalSectionDocument';
 import {LEGAL_PACKET_VERSION,prepareLegalDraft} from '@/lib/patient/legal-documents';
-import {costFields,intakeSections,intakeSectionsForVersion,IntakeAnswers,IntakeRecord,validateIntake} from '@/lib/patient/intake';
+import {costFields,intakeSections,clinicalContextIntakeSections,intakeSectionsForVersion,IntakeAnswers,IntakeRecord,validateIntake} from '@/lib/patient/intake';
 
 export default function IntakeForm({userId,initial,defaults,preview=false}:{userId:string;initial:IntakeRecord|null;defaults:IntakeAnswers;preview?:boolean}){
  const supabase=useMemo(()=>preview?null:createClient(),[preview]);
@@ -31,15 +31,18 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
  const [previewPages,setPreviewPages]=useState<number[]>([]);
  const formRef=useRef<HTMLFormElement|null>(null);
  const submitted=!preview&&record?.status==='submitted';
- const sections=submitted?intakeSectionsForVersion(record?.answers.legal_packet_version||''):intakeSections;
+ // Exercise the restored clinical fields in the non-persistent staff preview only.
+ // Patient drafts and submitted legal packets retain their released layout until
+ // database validation, versioned readback and clinical routing are accepted.
+ const sections=submitted?intakeSectionsForVersion(record?.answers.legal_packet_version||''):preview?clinicalContextIntakeSections:intakeSections;
  const section=sections[sectionIndex];
  const page=sectionIndex+1;
  const savedAnswers=preview?previewSaved:record?prepareLegalDraft(record.answers,submitted):{};
  const savedPages=preview?previewPages:record?.completed_pages??[];
  const requiredPages=sections.map((_,index)=>index+1).filter(number=>requiredIntakePage(number,savedAnswers[LEGAL_ROUTING_KEY]??''));
  const completed=sections.map((_,index)=>index+1).filter(number=>submitted?requiredPages.includes(number)||savedPages.includes(number):savedPages.includes(number)&&
-  intakePageReady(number,answers)&&intakePageKeys(number).every(key=>(savedAnswers[key]??'')===(answers[key]??'')));
- const pageReady=intakePageReady(page,answers);
+  intakePageReady(number,answers,sections)&&intakePageKeys(number,sections).every(key=>(savedAnswers[key]??'')===(answers[key]??'')));
+ const pageReady=intakePageReady(page,answers,sections);
  const missingPage=requiredPages.find(number=>!completed.includes(number));
  const pageStatus=(number:number)=>number===page?'current':completed.includes(number)?'saved':requiredPages.includes(number)?'required':'optional';
  const showCommunication=sectionIndex===1&&section.fields.some(field=>field[0]==='comm_phone_calls');
@@ -55,10 +58,10 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
  async function save(submit:boolean){
   if(busy||submitted||(!submit&&!pageReady)||(submit&&missingPage))return;
   setError('');
-  if(preview){setPreviewSaved({...previewSaved,...Object.fromEntries(intakePageKeys(page).map(key=>[key,answers[key]??'']))});setPreviewPages([...new Set([...previewPages,page])]);setMessage('Page marked complete in this preview only.');return;}
+  if(preview){setPreviewSaved({...previewSaved,...Object.fromEntries(intakePageKeys(page,sections).map(key=>[key,answers[key]??'']))});setPreviewPages([...new Set([...previewPages,page])]);setMessage('Page marked complete in this preview only.');return;}
   if(!supabase){setError('Database connection unavailable.');return;}
-  const nextAnswers:IntakeAnswers={...savedAnswers,...(!submit?Object.fromEntries(intakePageKeys(page).map(key=>[key,answers[key]??''])):{}),legal_packet_version:LEGAL_PACKET_VERSION};
-  const invalid=validateIntake(nextAnswers,submit);if(invalid){setError(invalid);return;}
+  const nextAnswers:IntakeAnswers={...savedAnswers,...(!submit?Object.fromEntries(intakePageKeys(page,sections).map(key=>[key,answers[key]??''])):{}),legal_packet_version:LEGAL_PACKET_VERSION};
+  const invalid=validateIntake(nextAnswers,submit,sections);if(invalid){setError(invalid);return;}
   setBusy(true);
   try{
    const payload={answers:nextAnswers,completed_pages:submit?savedPages:[...new Set([...savedPages,page])],status:submit?'submitted':'draft'};
@@ -70,7 +73,7 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
  }
  function submit(e:FormEvent){e.preventDefault();if(preview){setMessage('Preview only: this form cannot be submitted. Start a new office intake to test secure saving.');return;}
   if(missingPage){setSectionIndex(missingPage-1);setError('Complete and save page '+missingPage+' before submitting.');return;}
-  const invalid=validateIntake({...savedAnswers,legal_packet_version:LEGAL_PACKET_VERSION},true);if(invalid){setError(invalid);return;}setError('');setConfirm(true);}
+  const invalid=validateIntake({...savedAnswers,legal_packet_version:LEGAL_PACKET_VERSION},true,sections);if(invalid){setError(invalid);return;}setError('');setConfirm(true);}
  const next=()=>{setError('');setMessage('');setSectionIndex(i=>Math.min(i+1,sections.length-1));};
  const previous=()=>{setError('');setMessage('');setSectionIndex(i=>Math.max(i-1,0));};
 
@@ -85,7 +88,7 @@ export default function IntakeForm({userId,initial,defaults,preview=false}:{user
   </section>
 
   {record?.status==='draft'&&record.answers.legal_packet_version&&record.answers.legal_packet_version!==LEGAL_PACKET_VERSION&&<p className="intakePreviewNotice">The legal statements were revised. Review the current statements and re-enter the separate decisions, signatures and dates before submitting; other intake information is retained.</p>}
-  {preview&&<section className="intakePreviewNotice" role="status"><strong>Editable staff preview — testing only.</strong> Type into any field and switch sections. This page never stores answers or signatures; use fictional information only. Use <a href="/admin/intake-kiosk">Start office intake</a> to test real saving to Supabase.</section>}
+  {preview&&<section className="intakePreviewNotice" role="status"><strong>Editable staff preview — testing only.</strong> Includes the staged optional clinical-context questions on page 9. Type into any field and switch sections. This page never stores answers or signatures; use fictional information only. Use <a href="/admin/intake-kiosk">Start office intake</a> to test real saving to Supabase.</section>}
   {submitted&&<section className="intakeSubmittedNotice" role="status"><strong>This questionnaire was submitted on {record?.submitted_at?new Date(record.submitted_at).toLocaleDateString():'an earlier date'}.</strong> Signed submissions are intentionally locked to protect the original record. To make a correction or complete a new questionnaire, contact the practice at 913-636-5657.</section>}
 
   <fieldset disabled={busy||submitted} className="appointmentPanel intakeSectionCard" aria-labelledby="intake-current-section">

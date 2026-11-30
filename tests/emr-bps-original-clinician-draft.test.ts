@@ -4,7 +4,8 @@ import {runInNewContext} from 'node:vm';
 import {JSDOM} from 'jsdom';
 import {expect,test,vi} from 'vitest';
 import {intakeSectionsForVersion} from '@/lib/patient/intake';
-import {bpsSectionClassification} from '@/lib/emr/intake-bps';
+import {bpsSectionClassification,mapIntakeToBps} from '@/lib/emr/intake-bps';
+import {clinicalContextIntakePacketVersion} from '@/lib/patient/intake';
 
 // Fictional in-memory original-form integration. No production user, clinician,
 // chart record, appointment, email or MFA state is written by these tests.
@@ -982,6 +983,30 @@ test('original BPS still counts a readable clinician observation containing comb
   expect(h.dom.window.document.body.textContent)
    .not.toContain('Fictional clinical observation');
   expect(h.note.value).toBe('');
+  expect(h.requests.every(request=>request.method==='GET')).toBe(true);
+ }finally{h.dom.window.close();}
+});
+
+test.each(['family_origin','developmental_personal'] as const)('staged current clinical-context packet supports explicit original %s draft placement without saving',async page=>{
+ const current=packet();
+ const source={...current.source,questionnairePacketVersion:clinicalContextIntakePacketVersion};
+ const mapped=mapIntakeToBps({legal_packet_version:clinicalContextIntakePacketVersion,
+  family_household:'FICTIONAL HOUSEHOLD',social_supports:'FICTIONAL SUPPORT',
+  education_history:'FICTIONAL EDUCATION',legal_history:'PRIVATE LEGAL',
+  medication_entries:'PRIVATE MEDICATION',trauma_history_checklist:'PRIVATE TRAUMA'});
+ const h=harness(async()=>Response.json({...current,source,...mapped}),page);
+ try{
+  await vi.waitFor(()=>expect(h.button()).toBeTruthy());
+  expect(h.note.value).toBe('');
+  h.button().click();
+  await vi.waitFor(()=>expect(h.note.value).toContain('FICTIONAL HOUSEHOLD'));
+  expect(h.note.value).toContain('FICTIONAL SUPPORT');
+  expect(h.note.value).toContain('Unverified patient-reported website intake, version 7');
+  if(page==='developmental_personal')expect(h.note.value).toContain('FICTIONAL EDUCATION');
+  else expect(h.note.value).not.toContain('FICTIONAL EDUCATION');
+  expect(h.note.value).not.toContain('Historical patient report —');
+  for(const value of ['PRIVATE LEGAL','PRIVATE MEDICATION','PRIVATE TRAUMA'])expect(h.note.value).not.toContain(value);
+  expect(h.requests).toHaveLength(2);
   expect(h.requests.every(request=>request.method==='GET')).toBe(true);
  }finally{h.dom.window.close();}
 });

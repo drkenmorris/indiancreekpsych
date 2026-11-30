@@ -10,9 +10,9 @@ language plpgsql
 set search_path = ''
 as $function$
 declare
- k text; v jsonb; required_key text; dob date;
+ k text; v jsonb; required_key text; dob date; dsm_age integer;
  allowed constant text[] := array[
-'trauma_history_checklist','legal_routing_answers','full_name','preferred_name','date_of_birth','sex_at_birth','gender_identity','pronouns','marital_status','primary_language','interpreter_needed','address','address2','city','state','postal_code','phone','email','contact_preference','safe_voicemail','preferred_pharmacy',
+'dsm_questionnaire_version','trauma_history_checklist','legal_routing_answers','full_name','preferred_name','date_of_birth','sex_at_birth','gender_identity','pronouns','marital_status','primary_language','interpreter_needed','address','address2','city','state','postal_code','phone','email','contact_preference','safe_voicemail','preferred_pharmacy',
 'emergency_contact_name','emergency_contact_relationship','emergency_contact_phone','emergency_contact_permission','guardian_name','guardian_relationship','guardian_phone','custody_notes',
 'insurance_coverage','insurance_carrier','insurance_type','insurance_member','insurance_group','insurance_phone','policyholder_name','policyholder_relationship','policyholder_dob','policyholder_employer','medicare_beneficiary_id','medicaid_id','medicaid_state','insurance_effective_date','referral_required','referral_provider','authorization_required','authorization_number','authorized_visits','secondary_insurance','secondary_carrier','secondary_member','secondary_group','deductible','deductible_met','copay','coinsurance','insurance_notes',
 'counseling_reason','concern_onset','concern_duration','precipitating_events','symptom_frequency','symptom_severity','functional_impact','sleep','appetite','energy','concentration','work_school_impact','relationship_impact','daily_living_impact','counseling_goals',
@@ -40,6 +40,15 @@ begin
  for k,v in select * from jsonb_each(p_answers) loop
   if not (k=any(allowed)) or jsonb_typeof(v)<>'string' or length(v#>>'{}')>(case when k='trauma_history_checklist' then 12000 when k='legal_routing_answers' then 4000 when k='treatment_history_entries' then 70000 when k='medication_entries' then 40000 when k='medical_substance_history' then 50000 else 8000 end) then raise exception 'Invalid intake field'; end if;
  end loop;
+ if coalesce(p_answers->>'dsm_questionnaire_version','')<>'' then
+  if p_answers->>'dsm_questionnaire_version' not in ('adult','adolescent','parent') then raise exception 'Invalid DSM questionnaire version'; end if;
+  if coalesce(p_answers->>'date_of_birth','')<>'' then
+   begin dob:=(p_answers->>'date_of_birth')::date; exception when others then raise exception 'Invalid DSM patient birth date'; end;
+   if p_answers->>'date_of_birth' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' or to_char(dob,'YYYY-MM-DD')<>p_answers->>'date_of_birth' or dob>(current_timestamp at time zone 'America/Chicago')::date then raise exception 'Invalid DSM patient birth date'; end if;
+   dsm_age:=extract(year from age((current_timestamp at time zone 'America/Chicago')::date,dob));
+   if (p_answers->>'dsm_questionnaire_version'='adult' and dsm_age<18) or (p_answers->>'dsm_questionnaire_version'='adolescent' and dsm_age not between 11 and 17) or (p_answers->>'dsm_questionnaire_version'='parent' and dsm_age not between 6 and 17) then raise exception 'DSM questionnaire version does not match patient age'; end if;
+  end if;
+ end if;
  perform private.validate_intake_trauma_history(p_answers->>'trauma_history_checklist');
  perform private.validate_intake_legal_form_fields(p_answers);
  perform private.validate_intake_legal_routing(p_answers->>'legal_routing_answers',p_submitting and p_answers->>'legal_packet_version' in ('2026-11-02-directory-1','2026-11-29-directory-context-1'));

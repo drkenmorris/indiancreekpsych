@@ -45,7 +45,8 @@ for(const migration of [
  '20261122042000_bps_combining_diacritic_attestation_guard.sql',
  '20261122220500_bps_dedicated_trauma_storage_boundary.sql',
  '20261123200500_bps_snapshot_approved_text_fields.sql',
- '20261123210500_bps_persist_submission_receipt.sql'
+ '20261123210500_bps_persist_submission_receipt.sql',
+ '20261130130500_bps_clinical_context_snapshot.sql'
 ])await db.exec(readFileSync('supabase/migrations/'+migration,'utf8'));
 const q=(s,args=[])=>db.query(s,args);
 const as=async(id,aal='aal2')=>{await db.exec('reset role');await q("select set_config('request.user',$1,false),set_config('request.aal',$2,false)",[id,aal]);await db.exec('set role authenticated');};
@@ -277,5 +278,21 @@ await test('relinking a central chart to a different account preserves original 
  await assert.rejects(q('select public.save_emr_bps_intake_review($1)',[currentPayload]),/duplicate key/);
  await as(other);
  assert.equal((await q('select * from public.emr_bps_intake_reviews')).rows.length,0);
+});
+await test('new questionnaire context snapshots preserve seven approved reports without broadening prior packet projections',async()=>{
+ const context={family_household:'Fictional household',social_supports:'Fictional supports',education_history:'Fictional education',employment_history:'Fictional employment',military_history:'Fictional military',cultural_spiritual_factors:'Fictional culture',strengths_interests:'Fictional strengths'};
+ const linked=(await q('select source_account_id from public.emr_bps_intake_reviews where patient_id=$1 and source_account_id<>$2',[patient,account])).rows[0];
+ // Independent fictional revisions, never production clinical records.
+ for(const [version,packet] of [[2,'2026-11-02-directory-1'],[3,'2026-11-29-directory-context-1']]){
+  const answers={...context,legal_packet_version:packet,counseling_reason:'Fictional concern',legal_history:'Private legal',medication_entries:'Private medication',trauma_history:'Private trauma',insurance_member:'Private insurance',medication_allergy_notes:'Private allergy'};
+  await db.exec('reset role');
+  await q('update public.patient_intakes set answers=$1,version=$2 where patient_id=$3',[answers,version,linked.source_account_id]);
+  await as(admin);
+  const saved=await q('select public.save_emr_bps_intake_review($1) id',[{...payload,source_account_id:linked.source_account_id,source_version:version,source_answers:answers}]);
+  const row=(await q('select clinical_answers,source_version,source_submitted_at from public.emr_bps_intake_reviews where id=$1',[saved.rows[0].id])).rows[0];
+  assert.deepEqual(row.clinical_answers,{counseling_reason:'Fictional concern',...(version===3?context:{})});
+  assert.equal(row.source_version,version);
+  assert.equal(new Date(row.source_submitted_at).toISOString(),new Date(stamp).toISOString());
+ }
 });
 await db.close();

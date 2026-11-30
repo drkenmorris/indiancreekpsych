@@ -108,6 +108,49 @@ test('clinic migrations replay in order on an empty application database', async
       medication_allergy_status:'Medication allergies reported',
       medication_allergy_notes:'PRIVATE TEST ALLERGY',
     };
+    // Exercise the staged packet through the migrated trigger, preserving the
+    // existing legacy fixture by rolling back this fictional transaction.
+    const contextNarratives={
+      family_household:'FICTIONAL household',social_supports:'FICTIONAL support',
+      education_history:'FICTIONAL education',employment_history:'FICTIONAL employment',
+      military_history:'FICTIONAL military',cultural_spiritual_factors:'FICTIONAL culture',
+      strengths_interests:'FICTIONAL interests',
+    };
+    const contextAnswers={...answers,...contextNarratives,
+      legal_packet_version:'2026-11-29-directory-context-1'};
+    const noRouting={...contextAnswers};delete noRouting.legal_routing_answers;
+    await assert.rejects(db.query('select private.validate_intake_answers($1,true)',[noRouting]),
+      /routing|question/i,'New packet must retain mandatory directory routing');
+    const telehealthRouting=JSON.parse(contextAnswers.legal_routing_answers);
+    telehealthRouting.answers.telehealth='Yes';
+    await assert.rejects(db.query('select private.validate_intake_answers($1,true)',[
+      {...contextAnswers,legal_routing_answers:JSON.stringify(telehealthRouting)}]),
+      /selected service|representative/i,'New packet must retain conditional legal consent');
+    await assert.rejects(db.query('select private.validate_intake_answers($1,true)',[
+      {...contextAnswers,legal_packet_version:'fictional-unknown-version'}]),
+      /Unrecognized patient legal packet revision/i);
+    await db.exec('begin');
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)",
+        [patientId,JSON.stringify({sub:patientId,aal:'aal1',role:'authenticated'})]);
+      await db.exec('set local role authenticated');
+      await db.query("insert into public.patient_intakes(patient_id,answers,status) values($1,$2,'draft')",
+        [patientId,contextAnswers]);
+      const {rows:[contextDraft]}=await db.query(
+        'select answers,version,status from public.patient_intakes where patient_id=$1',[patientId]);
+      assert.equal(contextDraft.status,'draft');
+      for(const [key,value] of Object.entries(contextNarratives))assert.equal(contextDraft.answers[key],value);
+      const {rows:[contextSubmitted]}=await db.query(
+        "update public.patient_intakes set status='submitted' where patient_id=$1 returning answers,version,status,submitted_at",
+        [patientId]);
+      assert.equal(contextSubmitted.status,'submitted');
+      assert.ok(contextSubmitted.submitted_at);
+      assert.ok(contextSubmitted.version>contextDraft.version);
+      assert.equal(contextSubmitted.answers.legal_packet_version,contextAnswers.legal_packet_version);
+      for(const [key,value] of Object.entries(contextNarratives))assert.equal(contextSubmitted.answers[key],value);
+    } finally {
+      await db.exec('rollback');
+    }
     await db.query("insert into public.patient_intakes(patient_id,answers,status) values($1,$2,'draft')",[patientId,answers]);
     const {rows:[source]}=await db.query('select version,status,updated_at from public.patient_intakes where patient_id=$1',[patientId]);
     const payload={

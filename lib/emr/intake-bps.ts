@@ -1,4 +1,4 @@
-import {intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields,clinicalContextIntakePacketVersion} from '@/lib/patient/intake';
+import {intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields,clinicalContextIntakePacketVersion,clinicalContextIntakeKeys} from '@/lib/patient/intake';
 
 export type BpsDisposition='clinical'|'separate-review'|'reference';
 type SectionClassification={domain:string;disposition:BpsDisposition};
@@ -366,7 +366,7 @@ export const bpsSnapshotClinicalKeys = new Set<string>([
  * answers and known retired contextual reports can appear in BPS read-only
  * context. A malformed upstream API must not relabel legal, insurance, or
  * medication keys as innocuous clinical text to expose them in this view.
- * Snapshot storage retains its stricter separate bpsSnapshotClinicalKeys list.
+ * Snapshot storage uses the version-specific bpsSnapshotKeysForPacket allowlist.
  */
 // Raw trauma narratives require the dedicated protected trauma reconciliation.
 // A legacy BPS snapshot may retain the original statement, but no ordinary
@@ -378,7 +378,14 @@ export const bpsVisibleSourceKeys = new Set<string>([
 // Older immutable history may still contain the previously permitted raw
 // trauma_history field. Withhold it from clinician BPS history even though
 // the current DB RPC no longer stores it. Preserve historical rows unchanged.
-const bpsHistoryReadbackKeys=new Set([...bpsSnapshotClinicalKeys].filter(key=>key!=='trauma_history'));
+// New-packet snapshots can retain these seven narratives; older packet
+// projections remain unchanged so existing review receipts stay verifiable.
+export function bpsSnapshotKeysForPacket(version:unknown):ReadonlySet<string>{
+ return version===clinicalContextIntakePacketVersion
+  ?new Set<string>([...bpsSnapshotClinicalKeys,...clinicalContextIntakeKeys])
+  :bpsSnapshotClinicalKeys;
+}
+const bpsHistoryReadbackKeys=new Set([...bpsSnapshotKeysForPacket(clinicalContextIntakePacketVersion)].filter(key=>key!=='trauma_history'));
 export function sanitizeBpsSnapshotAnswers(raw:unknown):{
  answers:Record<string,string>;excludedCount:number;withheldProtectedCount:number
 }{

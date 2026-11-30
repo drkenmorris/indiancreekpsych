@@ -4,7 +4,7 @@ const mock=vi.hoisted(()=>({insert:vi.fn(),save:vi.fn(),list:vi.fn(),assurance:v
 vi.mock('@/lib/supabase/client',()=>({createClient:()=>({auth:{mfa:{listFactors:mock.list,getAuthenticatorAssuranceLevel:mock.assurance}},from:()=>{const q:any={};for(const k of ['select','eq','abortSignal','update'])q[k]=()=>q;q.insert=(p:any)=>{mock.insert(p);return q;};q.single=mock.save;return q;}})}));
 import IntakeForm from '../app/patient/intake/IntakeForm';
 import SecurityClient from '../app/account/security/SecurityClient';
-import {validateIntake,IntakeAnswers,intakeSections} from '../lib/patient/intake';
+import {validateIntake,IntakeAnswers,intakeSections,intakeSectionsForVersion,clinicalContextIntakePacketVersion,clinicalContextIntakeKeys,clinicalContextIntakeFields,clinicalContextIntakeSections} from '../lib/patient/intake';
 import {narrativeMayBeSkipped} from '../lib/patient/intake-progress';
 import {LEGAL_PACKET_VERSION} from '../lib/patient/legal-documents';
 import {safeNext} from '../lib/patient/redirect';
@@ -86,4 +86,26 @@ test('administrator without MFA cannot skip enrollment',async()=>{
  mock.list.mockResolvedValue({data:{totp:[]},error:null});mock.assurance.mockResolvedValue({data:{currentLevel:'aal1',nextLevel:'aal1'},error:null});
  render(<SecurityClient next="/account"/>);await screen.findByRole('button',{name:'Set up authenticator-app MFA'});
  expect(screen.queryByRole('link',{name:'Continue without setting up MFA'})).toBeNull();
+});
+
+test('staged clinical-context packet preserves all released section identities and adds only seven optional clinical narratives',()=>{
+ const released=intakeSectionsForVersion('2026-11-02-directory-1');
+ expect(released).toBe(intakeSections);
+ expect(clinicalContextIntakePacketVersion).not.toBe('2026-11-02-directory-1');
+ expect(clinicalContextIntakeSections.map(s=>s.title)).toEqual(released.map(s=>s.title));
+ expect(clinicalContextIntakeSections).toHaveLength(21);
+ const contextIndex=released.findIndex(s=>s.title==='Trauma, family, social, educational, and occupational history');
+ expect(contextIndex).toBe(8);
+ for(let index=0;index<released.length;index++){
+  const oldFields=released[index].fields;
+  const nextFields=clinicalContextIntakeSections[index].fields;
+  expect(nextFields.slice(0,oldFields.length)).toEqual(oldFields);
+  expect(nextFields.slice(oldFields.length)).toEqual(index===contextIndex?clinicalContextIntakeFields:[]);
+ }
+ expect(clinicalContextIntakeFields.map(f=>f[0])).toEqual([...clinicalContextIntakeKeys]);
+ expect(clinicalContextIntakeFields.every(f=>f[2]==='textarea'&&!f[3])).toBe(true);
+ const keys=clinicalContextIntakeSections.flatMap(s=>s.fields.map(f=>f[0]));
+ expect(new Set(keys).size).toBe(keys.length);
+ expect(clinicalContextIntakeFields.some(f=>f[0]==='legal_history')).toBe(false);
+ expect(released[contextIndex].fields.some(f=>f[0]==='family_household')).toBe(false);
 });

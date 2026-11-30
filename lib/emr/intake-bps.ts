@@ -1,4 +1,4 @@
-import {intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields} from '@/lib/patient/intake';
+import {intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields,clinicalContextIntakePacketVersion} from '@/lib/patient/intake';
 
 export type BpsDisposition='clinical'|'separate-review'|'reference';
 type SectionClassification={domain:string;disposition:BpsDisposition};
@@ -182,7 +182,7 @@ const registerBpsQuestion=(key:string,title:string)=>{
  const known=bpsQuestionSections.get(key)??new Set<string>();
  known.add(title);bpsQuestionSections.set(key,known);
 };
-for(const version of ['','2026-11-02-directory-1'])
+for(const version of ['','2026-11-02-directory-1',clinicalContextIntakePacketVersion])
  for(const section of intakeSectionsForVersion(version))
   for(const [key] of section.fields)registerBpsQuestion(key,section.title);
 for(const [key,title] of Object.entries(historicalBpsDomain))
@@ -251,7 +251,7 @@ export function validBpsQuestionnaireTopology(
  * Unknown future or corrupted markers must not silently fall back to legacy.
  */
 export function recognizedBpsQuestionnaireVersion(version:unknown):boolean{
- return version===undefined||version===''||version==='2026-10-11'||version==='2026-11-02-directory-1';
+ return version===undefined||version===''||version==='2026-10-11'||version==='2026-11-02-directory-1'||version===clinicalContextIntakePacketVersion;
 }
 export function mapIntakeToBps(answers:Record<string,string>){
  if(!recognizedBpsQuestionnaireVersion(answers.legal_packet_version))

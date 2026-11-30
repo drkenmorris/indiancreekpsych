@@ -281,7 +281,11 @@ await test('relinking a central chart to a different account preserves original 
 });
 await test('new questionnaire context snapshots preserve seven approved reports without broadening prior packet projections',async()=>{
  const context={family_household:'Fictional household',social_supports:'Fictional supports',education_history:'Fictional education',employment_history:'Fictional employment',military_history:'Fictional military',cultural_spiritual_factors:'Fictional culture',strengths_interests:'Fictional strengths'};
+ // The prior isolation test intentionally leaves the session as another admin.
+ // Re-authenticate as the reviewing clinician; never bypass RLS to discover a chart review.
+ await as(admin);
  const linked=(await q('select source_account_id from public.emr_bps_intake_reviews where patient_id=$1 and source_account_id<>$2',[patient,account])).rows[0];
+ assert.ok(linked?.source_account_id,'Expected the reviewing clinician to see the explicitly linked fictional account');
  // Independent fictional revisions, never production clinical records.
  for(const [version,packet] of [[2,'2026-11-02-directory-1'],[3,'2026-11-29-directory-context-1']]){
   const answers={...context,legal_packet_version:packet,counseling_reason:'Fictional concern',legal_history:'Private legal',medication_entries:'Private medication',trauma_history:'Private trauma',insurance_member:'Private insurance',medication_allergy_notes:'Private allergy'};

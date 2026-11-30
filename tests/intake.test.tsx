@@ -7,7 +7,7 @@ import SecurityClient from '../app/account/security/SecurityClient';
 import {validateIntake,IntakeAnswers,intakeSections,intakeSectionsForVersion,clinicalContextIntakePacketVersion,clinicalContextIntakeKeys,clinicalContextIntakeFields,clinicalContextIntakeSections} from '../lib/patient/intake';
 import {narrativeMayBeSkipped,intakePageKeys,intakePageReady} from '../lib/patient/intake-progress';
 import {parseTraumaHistory} from '../lib/patient/trauma-history';
-import {LEGAL_PACKET_VERSION} from '../lib/patient/legal-documents';
+import {LEGAL_PACKET_VERSION,documentsForVersion,formsForVersion,fieldsForVersion,isDirectoryLegalPacketVersion} from '../lib/patient/legal-documents';
 import {safeNext} from '../lib/patient/redirect';
 const complete:IntakeAnswers={legal_routing_answers:JSON.stringify({version:'1.0.0',answers:{telehealth:'No',electronic:'No',minor:'No',representative:'No',release:'No',part2:'No',sud_notes:'No',psychotherapy_notes:'No'}}),full_name:'Test Person',date_of_birth:'1990-01-01',address:'1 Example St',city:'Example',state:'KS',postal_code:'66000',phone:'5550100',email:'test@example.com',insurance_coverage:'self-pay',counseling_reason:'Test concern',
  emergency_contact_name:'Synthetic Contact',emergency_contact_relationship:'Friend',emergency_contact_phone:'5550101',emergency_contact_permission:'Yes',
@@ -162,4 +162,27 @@ test('released patient form does not activate staged clinical context fields',()
  for(const [,label] of clinicalContextIntakeFields)
   expect(screen.queryByRole('textbox',{name:label})).toBeNull();
  expect(mock.save).not.toHaveBeenCalled();
+});
+
+test('staged clinical context version resolves exact released legal texts and section field inventory without changing the active packet',()=>{
+ expect(LEGAL_PACKET_VERSION).toBe('2026-11-02-directory-1');
+ expect(isDirectoryLegalPacketVersion(clinicalContextIntakePacketVersion)).toBe(true);
+ expect(documentsForVersion(clinicalContextIntakePacketVersion)).toEqual(documentsForVersion(LEGAL_PACKET_VERSION));
+ expect(formsForVersion(clinicalContextIntakePacketVersion)).toEqual(formsForVersion(LEGAL_PACKET_VERSION));
+ for(const section of intakeSections)
+  expect(fieldsForVersion(clinicalContextIntakePacketVersion,section.title)).toEqual(fieldsForVersion(LEGAL_PACKET_VERSION,section.title));
+ expect(documentsForVersion('unknown-future-packet')).toBeNull();
+ expect(isDirectoryLegalPacketVersion('unknown-future-packet')).toBe(false);
+ expect(intakeSectionsForVersion(clinicalContextIntakePacketVersion)).toBe(clinicalContextIntakeSections);
+ expect(intakeSectionsForVersion(LEGAL_PACKET_VERSION)).toBe(intakeSections);
+});
+test('explicit staged clinical packet cannot bypass required directory answers, conditional decisions or length limits',()=>{
+ const answers={...complete,legal_packet_version:clinicalContextIntakePacketVersion};
+ expect(validateIntake(answers,true)).toBeNull();
+ expect(validateIntake({...answers,legal_routing_answers:''},true)).not.toBeNull();
+ const routing=JSON.parse(answers.legal_routing_answers);
+ routing.answers.telehealth='Yes';
+ expect(validateIntake({...answers,legal_routing_answers:JSON.stringify(routing),telehealth_choice:''},true)).not.toBeNull();
+ expect(validateIntake({...answers,treatment_signature:''},true)).toContain('informed treatment consent');
+ expect(validateIntake({...answers,education_history:'x'.repeat(8001)},false)).toContain('too long');
 });

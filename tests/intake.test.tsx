@@ -135,3 +135,31 @@ test('staged context validation bounds each new narrative while preserving the l
  expect(validateIntake({...answers,legal_routing_answers:''},true,clinicalContextIntakeSections)).not.toBeNull();
  expect(validateIntake({...answers,counseling_reason:'Not applicable'},true,clinicalContextIntakeSections)).toContain('What brings you to counseling');
 });
+
+test('staff-only staged preview renders all restored context narratives and completes page nine without a database write',()=>{
+ const defaults={...complete,trauma_history:'Not applicable',trauma_history_checklist:JSON.stringify(parseTraumaHistory(''))};
+ render(<IntakeForm userId="fictional-preview" initial={null} defaults={defaults} preview/>);
+ fireEvent.click(screen.getByRole('tab',{name:'9'}));
+ for(const [key,label] of clinicalContextIntakeFields){
+  const field=screen.getByRole('textbox',{name:label});
+  fireEvent.change(field,{target:{value:'Fictional preview '+key}});
+  expect(field).toHaveProperty('value','Fictional preview '+key);
+ }
+ const mark=screen.getByRole('button',{name:'Mark page complete (preview only)'});
+ expect(mark).toHaveProperty('disabled',false);
+ fireEvent.click(mark);
+ fireEvent.click(screen.getByRole('tab',{name:'10'}));
+ expect(screen.getByRole('tab',{name:'9'}).getAttribute('data-page-status')).toBe('saved');
+ expect(mock.insert).not.toHaveBeenCalled();
+ expect(mock.save).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('tab',{name:'9'}));
+ for(const [key,label] of clinicalContextIntakeFields)
+  expect(screen.getByRole('textbox',{name:label})).toHaveProperty('value','Fictional preview '+key);
+});
+test('released patient form does not activate staged clinical context fields',()=>{
+ render(<IntakeForm userId="fictional-patient" initial={null} defaults={complete}/>);
+ fireEvent.click(screen.getByRole('tab',{name:'9'}));
+ for(const [,label] of clinicalContextIntakeFields)
+  expect(screen.queryByRole('textbox',{name:label})).toBeNull();
+ expect(mock.save).not.toHaveBeenCalled();
+});

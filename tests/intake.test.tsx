@@ -177,7 +177,7 @@ test('staged clinical context version resolves exact released legal texts and se
  expect(intakeSectionsForVersion(LEGAL_PACKET_VERSION)).toBe(intakeSections);
 });
 test('explicit staged clinical packet cannot bypass required directory answers, conditional decisions or length limits',()=>{
- const answers={...complete,legal_packet_version:clinicalContextIntakePacketVersion};
+ const answers:IntakeAnswers={...complete,legal_packet_version:clinicalContextIntakePacketVersion};
  expect(validateIntake(answers,true)).toBeNull();
  expect(validateIntake({...answers,legal_routing_answers:''},true)).not.toBeNull();
  const routing=JSON.parse(answers.legal_routing_answers);

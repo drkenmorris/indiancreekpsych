@@ -1255,12 +1255,19 @@ if(process.argv.includes('--self-test')) {
       verifyHostedBpsBoundary(await readBoundary(bps+'&summary=1'),expected);
     };
     await verifyBpsRead(403);
-    const assignmentPath='/api/admin/test-assignments?patient='+e.EMR_ACCEPTANCE_CHART_ID;
-    const readAssignmentBoundary=()=>page.evaluate(async path=>{
+    const assignmentListPath='/api/admin/test-assignments';
+    const assignmentPath=assignmentListPath+'?patient='+e.EMR_ACCEPTANCE_CHART_ID;
+    const readAssignmentBoundary=path=>page.evaluate(async path=>{
       const response=await fetch(path,{cache:'no-store',redirect:'error'});
       const body=await response.json();
       return {status:response.status,cacheControl:response.headers.get('cache-control'),deliveryReady:body?.deliveryReady};
-    },assignmentPath);
+    },path);
+    // Exercise the ordinary assignment list as well as the chart-filtered API.
+    // Both routes must be confidential even without a CSEQ fixture.
+    const verifyAssignmentRead=async expected=>{
+      for(const path of [assignmentListPath,assignmentPath])
+        verifyHostedAssignmentBoundary(await readAssignmentBoundary(path),expected);
+    };
     const verifyRecipientDenial=async tab=>{
       const receipt=await tab.evaluate(async id=>{
         const r=await fetch('/api/assigned-tests/connected?id='+encodeURIComponent(id),{cache:'no-store',redirect:'error'});
@@ -1269,10 +1276,8 @@ if(process.argv.includes('--self-test')) {
       verifyHostedRecipientBoundary(receipt,403);
       assert.deepEqual(Object.keys(receipt.body).sort(),['error'],'Denied recipient request must not expose questionnaire content');
     };
-    if(cseqFixture){
-      verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
-      await verifyRecipientDenial(page);
-    }
+    await verifyAssignmentRead(403);
+    if(cseqFixture)await verifyRecipientDenial(page);
     stage='fictional password sign-in and AAL1 denial';
     await page.getByLabel('Email',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL);
     await page.getByLabel('Password',{exact:true}).fill(e.EMR_ACCEPTANCE_CLINICIAN_PASSWORD);
@@ -1284,7 +1289,7 @@ if(process.argv.includes('--self-test')) {
     verifyClinicianAuth(await clinicianAuth.json(),e,'aal1');
     await page.waitForURL(u=>u.origin===origin&&u.pathname==='/account/security');
     await verifyBpsRead(403);
-    if(cseqFixture)verifyHostedAssignmentBoundary(await readAssignmentBoundary(),403);
+    await verifyAssignmentRead(403);
     stage='fictional TOTP and scheduler entry';
     await page.getByRole('button',{name:'Verify with '+(e.EMR_ACCEPTANCE_TOTP_FACTOR_NAME||'Fictional acceptance TOTP'),exact:true}).click();
     await page.getByLabel('Six-digit authenticator code').fill(totp(e.EMR_ACCEPTANCE_TOTP_SECRET));
@@ -1301,11 +1306,9 @@ if(process.argv.includes('--self-test')) {
     await page.getByRole('heading',{name:'Appointment administration'}).waitFor();
     // Verify confidentiality and live delivery disabled before any clinical,
     // booking or recipient fixture mutation in a full hosted run.
-    if(cseqFixture){
-      stage='AAL2 assignment confidentiality and disabled invitation delivery';
-      verifyHostedAssignmentBoundary(await readAssignmentBoundary(),200);
-      await verifyRecipientDenial(page);
-    }
+    stage='AAL2 assignment confidentiality and disabled invitation delivery';
+    await verifyAssignmentRead(200);
+    if(cseqFixture)await verifyRecipientDenial(page);
     if(sourceFixture){
       stage='fresh linked fictional source precondition';
       await verifyBpsRead(404);

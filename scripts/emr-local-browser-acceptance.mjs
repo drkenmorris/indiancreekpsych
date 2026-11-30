@@ -269,6 +269,47 @@ try{
     assert.equal(current.searchParams.get('patient'),chart.id);
     assert.equal(current.searchParams.get('bps_page'),subpage);
     await page.locator('[data-bps-page="'+subpage+'"][aria-current="page"]').waitFor();
+    // The original form must actually receive the linked website source, not
+    // merely render and accept an independent clinician-entered test value.
+    const overlay=page.locator('section[aria-label="Patient intake context in original biopsychosocial workspace"]');
+    await overlay.getByRole('heading',{name:'Linked patient intake — BPS source context',exact:true}).waitFor({state:'visible'});
+    await overlay.getByText('Patient-reported submitted intake · source version '+submitted.version+' ·',{exact:false}).waitFor({state:'visible'});
+    const context=overlay.locator('section[aria-label="Source context for selected original BPS page"]');
+    await context.getByText('not a clinician finding or form entry',{exact:false}).waitFor({state:'visible'});
+    assert.equal(await overlay.locator(':scope > details > ol > li').count(),21);
+    if(subpage==='symptoms'){
+      await context.getByText(complete.counseling_reason,{exact:true}).waitFor({state:'visible'});
+    }
+    for(const value of hiddenValues)assert.ok(!(await overlay.textContent()).includes(value),'Protected source leaked into original BPS '+subpage);
+    const expectedReconciliation={
+      treatment_history:['emr-intake-treatment-history-review'],
+      medications:['emr-intake-medication-review','emr-intake-allergy-review'],
+      medical_substance:['emr-intake-medical-review'],
+      trauma_history:['emr-intake-trauma-review']
+    }[subpage]??[];
+    const links=context.getByRole('navigation',{name:'Dedicated reconciliation for selected original BPS page'}).getByRole('link');
+    assert.equal(await links.count(),expectedReconciliation.length,'Exact dedicated reconciliation destinations for '+subpage);
+    // Follow each real link in Chromium and wait for the protected chart
+    // reconciliation module. No writes or synthetic reconciliation here.
+    for(let index=0;index<expectedReconciliation.length;index++){
+      const anchor=expectedReconciliation[index];
+      const destination=new URL(await links.nth(index).getAttribute('href'),origin);
+      assert.equal(destination.origin,origin);
+      assert.equal(destination.pathname,'/emr/patients');
+      assert.equal(destination.searchParams.get('patient'),chart.id);
+      assert.equal(destination.searchParams.get('review'),anchor);
+      assert.equal(destination.hash,'#'+anchor);
+      await links.nth(index).click();
+      await page.locator('#'+anchor).waitFor({state:'visible'});
+      const landed=new URL(page.url());
+      assert.equal(landed.pathname,'/emr/patients');
+      assert.equal(landed.searchParams.get('patient'),chart.id);
+      assert.equal(landed.searchParams.get('review'),anchor);
+      await page.goto(current.href);
+      await page.locator('form[data-action="'+action+'"]').waitFor({state:'visible'});
+      await overlay.getByRole('heading',{name:'Linked patient intake — BPS source context',exact:true}).waitFor({state:'visible'});
+    }
+    console.log('Original BPS linked 21-section source and chart-scoped reconciliation navigation verified: '+subpage);
     // Save a distinct fictional value via the actual original form.
     // Independent protected chart reads bracket each UI write.
     const readChart=async()=>{

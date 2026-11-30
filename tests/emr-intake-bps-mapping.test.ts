@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {intakeSections,intakeSectionsForVersion,retiredMentalHealthFields,retiredContextFields,clinicalContextIntakePacketVersion,clinicalContextIntakeKeys} from '@/lib/patient/intake';
-import {bpsNoteDomains,hasIndependentBpsReviewNote,bpsSectionClassification,mapIntakeToBps,mapSavedBpsReportedFields,sanitizeBpsSnapshotAnswers,bpsSnapshotClinicalKeys,bpsVisibleSourceKeys,distinctBpsQuestionIdentities,validBpsQuestionnaireTopology,approvedBpsQuestionSection,validBpsTimestamp,equalBpsTimestampInstants,validBpsSubmissionChronology,validBpsHistoricalSourceBoundary} from '@/lib/emr/intake-bps';
+import {bpsNoteDomains,hasIndependentBpsReviewNote,bpsSectionClassification,mapIntakeToBps,mapSavedBpsReportedFields,sanitizeBpsSnapshotAnswers,bpsSnapshotClinicalKeys,bpsSnapshotKeysForPacket,bpsVisibleSourceKeys,distinctBpsQuestionIdentities,validBpsQuestionnaireTopology,approvedBpsQuestionSection,validBpsTimestamp,equalBpsTimestampInstants,validBpsSubmissionChronology,validBpsHistoricalSourceBoundary} from '@/lib/emr/intake-bps';
 test('staged clinical-context packet routes seven restored questions without widening protected snapshot fields',()=>{
  const answers=Object.fromEntries(clinicalContextIntakeKeys.map(key=>[key,'FICTIONAL '+key]));
  const report=mapIntakeToBps({...answers,legal_packet_version:clinicalContextIntakePacketVersion,legal_history:'PRIVATE LEGAL',medication_entries:'PRIVATE MEDICATION',trauma_history_checklist:'PRIVATE TRAUMA',insurance_member:'PRIVATE INSURANCE'});
@@ -12,6 +12,8 @@ test('staged clinical-context packet routes seven restored questions without wid
   expect(matches).toHaveLength(1);
   expect(matches[0]).toMatchObject({type:'textarea',reported:true,sourceOnly:false,value:answers[key]});
   expect(bpsSnapshotClinicalKeys.has(key)).toBe(false);
+  expect(bpsSnapshotKeysForPacket(clinicalContextIntakePacketVersion).has(key)).toBe(true);
+  expect(bpsSnapshotKeysForPacket('2026-11-02-directory-1').has(key)).toBe(false);
  }
  expect(JSON.stringify(report)).not.toContain('PRIVATE LEGAL');
  expect(JSON.stringify(report)).not.toContain('PRIVATE MEDICATION');
@@ -253,9 +255,9 @@ test('ten non-active retired clinical responses stay routed without duplicating 
  // The database snapshot remains explicitly allowlisted: displaying historical
  // patient testimony never silently creates a clinician fact or signed BPS record.
  const snapshot=sanitizeBpsSnapshotAnswers(answers);
- expect(snapshot.answers).toEqual({counseling_reason:'Current presenting concern'});
- for(const [key] of retired)expect(snapshot.answers).not.toHaveProperty(key);
- expect(snapshot.excludedCount).toBe(11);
+ expect(snapshot.answers).toEqual({counseling_reason:'Current presenting concern',...Object.fromEntries(clinicalContextIntakeKeys.map(key=>[key,answers[key]]))});
+ for(const [key] of retired)if(!clinicalContextIntakeKeys.some(approved=>approved===key))expect(snapshot.answers).not.toHaveProperty(key);
+ expect(snapshot.excludedCount).toBe(4);
 });
 test('retired intake fields stay absent when not reported and blanks cannot imply a negative history',()=>{
  const report=mapIntakeToBps({psychiatric_hospitalizations:' ',legal_history:''});

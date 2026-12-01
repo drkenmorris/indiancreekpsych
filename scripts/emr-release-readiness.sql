@@ -4,7 +4,7 @@
 -- WARNING: this is NOT a clinical end-to-end, MFA-login, email, or booking test.
 -- Never use a green data counter, a Vercel READY state, or passing CI as a
 -- substitute for actual authenticated seven-page BPS and scheduler acceptance.
--- Versions below are integration PR #116 migration files at the Nov 23 checkpoint.
+-- Versions below are integration PR #116 migration files at the Dec 1 checkpoint.
 -- Update this explicit manifest when the integration branch gains migrations.
 WITH
  expected_migrations(version) AS (VALUES
@@ -32,7 +32,9 @@ WITH
   ('20261122042000'),
   ('20261122220500'),
   ('20261123200500'),
-  ('20261123210500')
+  ('20261123210500'),
+  ('20261130110500'),
+  ('20261130130500')
  ),
  migration_audit AS (
   SELECT COUNT(*) FILTER (WHERE installed.version IS NULL)::integer AS not_applied,
@@ -217,7 +219,10 @@ WITH
  -- clinical UI. A non-validating constraint may protect future inserts while
  -- leaving historical records untouched, so report legacy contamination too.
  -- Keys only: never select or return any values, chart IDs, names or PHI.
- -- This allowlist must match save_emr_bps_intake_review's approved projection.
+ -- This union allowlist matches the current database snapshot constraint.
+ -- The save RPC additionally restricts the seven clinical-context narratives to
+ -- the revised questionnaire packet. This aggregate does not prove packet-specific
+ -- authorization for historical snapshots.
  bps_stored_field_boundary AS (
   SELECT
    COUNT(*) FILTER (WHERE jsonb_typeof(r.clinical_answers)='object'
@@ -268,7 +273,14 @@ WITH
         'violence_risk_details',
         'abuse_neglect_current',
         'weapons_access',
-        'protective_factors'
+        'protective_factors',
+        'family_household',
+        'social_supports',
+        'education_history',
+        'employment_history',
+        'military_history',
+        'cultural_spiritual_factors',
+        'strengths_interests'
        )) ELSE false END)::integer AS snapshots_with_unapproved_keys
   FROM public.emr_bps_intake_reviews r
  ),

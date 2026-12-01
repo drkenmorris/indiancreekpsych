@@ -113,7 +113,7 @@ function verifyClinicianAuth(session,e,expectedAal) {
   let claims;
   try { claims=JSON.parse(Buffer.from(session.access_token.split('.')[1],'base64url').toString('utf8')); }
   catch { throw new Error('Invalid clinician access token receipt'); }
-  assert.ok(claims?.sub===e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID && claims.aal===expectedAal && claims.iss===new URL(e.EMR_ACCEPTANCE_SUPABASE_URL).origin+'/auth/v1','Unexpected clinician assurance, subject or issuer');
+  assert.ok(claims?.sub===e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID && claims.aal===expectedAal && claims.role==='authenticated' && claims.iss===new URL(e.EMR_ACCEPTANCE_SUPABASE_URL).origin+'/auth/v1','Unexpected clinician assurance, role, subject or issuer');
 }
 function verifyPatientAuth(session,fixture,database) {
   // The password endpoint's user object alone is insufficient: the actual
@@ -1016,13 +1016,15 @@ if(process.argv.includes('--self-test')) {
   console.log('15 hosted preflight guard/TOTP checks passed; no hosted requests performed.');
   for(const id of [undefined,'not-a-uuid',e.EMR_ACCEPTANCE_CHART_ID]) assert.throws(()=>config({...e,EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID:id}));
   for(const key of ['EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID','EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID']) assert.throws(()=>config({...e,[key]:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID}));
-  const clinicianReceipt=(overrides={},userOverrides={})=>({user:{id:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,email:e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,...userOverrides},access_token:'e30.'+Buffer.from(JSON.stringify({sub:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,aal:'aal1',iss:e.EMR_ACCEPTANCE_SUPABASE_URL+'/auth/v1',...overrides})).toString('base64url')+'.fictional'});
+  const clinicianReceipt=(overrides={},userOverrides={})=>({user:{id:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,email:e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,...userOverrides},access_token:'e30.'+Buffer.from(JSON.stringify({sub:e.EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID,aal:'aal1',role:'authenticated',iss:e.EMR_ACCEPTANCE_SUPABASE_URL+'/auth/v1',...overrides})).toString('base64url')+'.fictional'});
   assert.doesNotThrow(()=>verifyClinicianAuth(clinicianReceipt(),e,'aal1'));
   assert.doesNotThrow(()=>verifyClinicianAuth(clinicianReceipt({aal:'aal2'}),e,'aal2'));
   for(const patch of [{sub:'wrong'},{aal:'aal2'},{iss:'https://wrong.example/auth/v1'}]) assert.throws(()=>verifyClinicianAuth(clinicianReceipt(patch),e,'aal1'));
   for(const patch of [{id:'wrong'},{email:'wrong@example.com'}]) assert.throws(()=>verifyClinicianAuth(clinicianReceipt({},patch),e,'aal1'));
   assert.throws(()=>verifyClinicianAuth({...clinicianReceipt(),access_token:'invalid'},e,'aal1'));
-  console.log('13 fictional clinician identity and assurance receipt checks passed; no hosted requests performed.');
+  for(const role of ['anon','service_role',undefined]) assert.throws(()=>verifyClinicianAuth(clinicianReceipt({role}),e,'aal1'));
+  assert.throws(()=>verifyClinicianAuth(clinicianReceipt({aal:'aal2',role:'service_role'}),e,'aal2'));
+  console.log('17 fictional clinician identity, role and assurance receipt checks passed; no hosted requests performed.');
   const summary={patientId:e.EMR_ACCEPTANCE_CHART_ID,source:{status:'submitted',version:2,submittedAt:'2026-01-01T00:01:00Z',updatedAt:'2026-01-01T00:00:00Z',questionnairePacketVersion:'fixture-v1'},currentVersionReviewed:false};
   assert.doesNotThrow(()=>verifySubmittedSummary(summary,e.EMR_ACCEPTANCE_CHART_ID,2,e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,false));
   assert.throws(()=>verifySubmittedSummary({...summary,patientId:'wrong-chart'},e.EMR_ACCEPTANCE_CHART_ID,2,e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION,false));

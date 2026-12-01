@@ -206,6 +206,34 @@ const hostedContextLabels={
 };
 const hostedContextAnswers=fixture=>Object.fromEntries(Object.keys(hostedContextLabels).map(key=>[key,fixture.marker+' context '+key]));
 const hostedProtectedMarkers=['FICTIONAL-BROWSER-INSURANCE','Fictional medication allergy boundary','Fictional non-medication allergy boundary','Fictional dedicated trauma boundary'];
+ // The fresh fixture has nonempty values for these exact fields, including
+ // short legal decisions whose literal text (e.g. "No") is not unique.
+ // Require a reported redacted field, not just absence of a marker string.
+const hostedProtectedFields={
+  insurance_coverage:'reference',insurance_notes:'reference',
+  medication_entries:'separate-review',medication_allergy_status:'separate-review',medication_allergy_notes:'separate-review',
+  medical_substance_history:'separate-review',trauma_history:'clinical',trauma_history_checklist:'clinical',
+  legal_routing_answers:'reference',treatment_consent:'reference',treatment_signature:'reference',
+  financial_review:'reference',financial_signature:'reference',npp_received:'reference',
+  information_accuracy:'reference',electronic_signature_consent:'reference',patient_signature:'reference',
+  telehealth_choice:'reference',electronic_choice:'reference',representative_signer:'reference',
+  roi_authorize:'reference',part2_authorize:'reference',sud_notes_authorize:'reference',psych_notes_authorize:'reference'
+};
+function verifyHostedProtectedProjection(sections,expected=hostedProtectedFields){
+  for(const [key,disposition] of Object.entries(expected)){
+    const matches=sections.flatMap(section=>section.fields.filter(field=>field.key===key).map(field=>({section,field})));
+    assert.equal(matches.length,1,'Exactly one protected source field: '+key);
+    assert.equal(matches[0].section.disposition,disposition,'Protected source disposition: '+key);
+    assert.equal(matches[0].field.reported,true,'Protected source presence: '+key);
+    assert.equal(matches[0].field.sourceOnly,true,'Protected source only: '+key);
+    assert.equal(matches[0].field.value,'Recorded in protected source; not copied into BPS.','Protected source redaction: '+key);
+  }
+}
+function verifyHostedProtectedSnapshot(answers,expected=hostedProtectedFields){
+  assert.ok(answers&&typeof answers==='object'&&!Array.isArray(answers),'Clinical snapshot answers required');
+  for(const key of Object.keys(expected))assert.ok(!Object.hasOwn(answers,key),'Protected field included in clinical snapshot: '+key);
+}
+
 // Opt-in fresh source submission, never a seeded submitted intake.
 function sourceSubmissionConfig(e,reviewFixture,patientFixture) {
   if(e.EMR_ACCEPTANCE_SOURCE_SUBMIT===undefined||e.EMR_ACCEPTANCE_SOURCE_SUBMIT==='false')return null;
@@ -1045,6 +1073,20 @@ if(process.argv.includes('--self-test')) {
   assert.throws(()=>verifyFreshReviewFixture({...full,sections:full.sections.map((section,i)=>i===1?{...section,fields:full.sections[0].fields}:section)},write,fixture));
   assert.throws(()=>verifyFreshReviewFixture({...full,sections:full.sections.map((section,i)=>i===1?{...section,title:full.sections[0].title}:section)},write,fixture));
   console.log('16 opt-in fictional review write safety checks passed; no hosted requests performed.');
+  const protectedExpected={roi_authorize:'reference',medication_entries:'separate-review',trauma_history:'clinical'};
+  const protectedProjection=Object.entries(protectedExpected).map(([key,disposition])=>({disposition,fields:[{key,reported:true,sourceOnly:true,value:'Recorded in protected source; not copied into BPS.'}]}));
+  assert.doesNotThrow(()=>verifyHostedProtectedProjection(protectedProjection,protectedExpected));
+  assert.throws(()=>verifyHostedProtectedProjection(protectedProjection.slice(1),protectedExpected));
+  assert.throws(()=>verifyHostedProtectedProjection([...protectedProjection,protectedProjection[0]],protectedExpected));
+  assert.throws(()=>verifyHostedProtectedProjection([{...protectedProjection[0],disposition:'clinical'},...protectedProjection.slice(1)],protectedExpected));
+  for(const patch of [{reported:false},{sourceOnly:false},{value:'No'}]){
+    assert.throws(()=>verifyHostedProtectedProjection([{...protectedProjection[0],fields:[{...protectedProjection[0].fields[0],...patch}]},...protectedProjection.slice(1)],protectedExpected));
+  }
+  assert.doesNotThrow(()=>verifyHostedProtectedSnapshot({counseling_reason:'Fictional'},protectedExpected));
+  assert.throws(()=>verifyHostedProtectedSnapshot({roi_authorize:'No'},protectedExpected));
+  assert.throws(()=>verifyHostedProtectedSnapshot({medication_entries:''},protectedExpected));
+  assert.throws(()=>verifyHostedProtectedSnapshot(null,protectedExpected));
+  console.log('11 hosted protected source projection and clinical snapshot guards passed; no hosted requests performed.');
   assert.equal(originalWriteConfig(e,null),false);
   assert.equal(originalWriteConfig({...write,EMR_ACCEPTANCE_ORIGINAL_WRITE:'false'},fixture),false);
   assert.throws(()=>originalWriteConfig({...write,EMR_ACCEPTANCE_ORIGINAL_WRITE:'true'},null));
@@ -1508,6 +1550,7 @@ if(process.argv.includes('--self-test')) {
           assert.equal(matches[0].field.reported,true);
           assert.equal(matches[0].field.value,value);
         }
+        verifyHostedProtectedProjection(before.body.sections);
         for(const value of hostedProtectedMarkers)assert.ok(!JSON.stringify(before.body).includes(value),'Protected source leaked into general BPS projection');
       }
       await page.getByText('Submitted intake (immutable source)',{exact:true}).waitFor();
@@ -1567,6 +1610,7 @@ if(process.argv.includes('--self-test')) {
       assert.equal(review.clinical_answers.counseling_reason,writeFixture.marker);
       if(sourceFixture){
         for(const [key,value] of Object.entries(hostedContextAnswers(sourceFixture)))assert.equal(review.clinical_answers[key],value,'Revised snapshot field: '+key);
+        verifyHostedProtectedSnapshot(review.clinical_answers);
         for(const value of hostedProtectedMarkers)assert.ok(!JSON.stringify(review).includes(value),'Protected source leaked into immutable BPS snapshot');
       }
       const summary=await read(bps+'&summary=1');

@@ -11,6 +11,7 @@ const unrelatedHosts = new Set([
   'tfhzuuwpesvqbcdybuvf.supabase.co',
   'zuvquwulmijsnicqwzyd.supabase.co',
   'arxwvvjrmluotskzmlgi.supabase.co',
+  'qtsyxxwgncraezdnhdce.supabase.co', // OmniCore Staging; never a clinic target.
 ]);
 function assertPreviewIsolation(env) {
   if (env.VERCEL_ENV !== 'preview') return;
@@ -63,4 +64,4 @@ assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_URL: 
 assert.doesNotThrow(() => assertPreviewIsolation({ VERCEL_ENV: 'production' }));
 assert.doesNotThrow(() => assertPreviewIsolation({}));
 assertPreviewIsolation(process.env);
-console.log('Preview isolation guard: twenty-two configuration checks passed.');
+console.log('Preview isolation guard: twenty-three configuration checks passed.');

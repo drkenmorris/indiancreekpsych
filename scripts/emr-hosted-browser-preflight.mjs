@@ -6,7 +6,9 @@
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-// Known non-acceptance projects, including OmniCore Staging provisioned 2026-12-02.
+// Exact owner-approved isolated Indian Creek acceptance project.
+const approvedAcceptanceRef = 'xvxccovlvbtfunxxlksu';
+// Known non-acceptance projects retained for explicit negative controls.
 const excluded = new Set(['ufyopuunkprfpcprfngk','aibusnrivvutadigoisb','xqzhxzhslnysvoqlrrmf','tfhzuuwpesvqbcdybuvf','zuvquwulmijsnicqwzyd','arxwvvjrmluotskzmlgi','qtsyxxwgncraezdnhdce']);
 function config(e) {
   const origin = new URL(e.EMR_ACCEPTANCE_ORIGIN);
@@ -19,7 +21,7 @@ function config(e) {
   assert.equal(database.protocol,'https:');
   assert.equal(database.port,'');
   const ref = /^([a-z0-9]{20})\.supabase\.co$/.exec(database.hostname)?.[1];
-  assert.ok(ref && !excluded.has(ref),'Dedicated new acceptance database required');
+  assert.equal(ref,approvedAcceptanceRef,'Exact owner-approved Indian Creek acceptance database required');
   assert.equal(ref,e.EMR_ACCEPTANCE_APPROVED_PROJECT_REF);
   assert.match(e.EMR_ACCEPTANCE_DEPLOYMENT_ID,/^dpl_[a-zA-Z0-9]+$/);
   assert.match(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,/^emr-acceptance-[a-z0-9-]+@example\.com$/);
@@ -1005,9 +1007,12 @@ function verifyFullHostedPlan({writeFixture,originalWrite,patientFixture,sourceF
 }
 
 if(process.argv.includes('--self-test')) {
-  const ref='abcdefghijklmnopqrst';
+  const ref=approvedAcceptanceRef;
   const e={EMR_ACCEPTANCE_ORIGIN:'https://indiancreekpsych-fixture-ken-morris-projects.vercel.app',EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co',EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_DEPLOYMENT_ID:'dpl_fixture',EMR_ACCEPTANCE_EXPECTED_SHA:'a'.repeat(40),EMR_ACCEPTANCE_CLINICIAN_EMAIL:'emr-acceptance-fictional@example.com',EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID:'00000000-0000-4000-8000-000000000004',EMR_ACCEPTANCE_CLINICIAN_PASSWORD:'fixture',EMR_ACCEPTANCE_TOTP_SECRET:'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',EMR_ACCEPTANCE_CHART_ID:'00000000-0000-4000-8000-000000000001',EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION:'2',EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION:'fixture-v1',EMR_ACCEPTANCE_EXPECTED_REVIEWED:'false'};
   assert.doesNotThrow(()=>config(e));
+  const unfamiliarRef='abcdefghijklmnopqrst';
+  assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:unfamiliarRef,EMR_ACCEPTANCE_SUPABASE_URL:'https://'+unfamiliarRef+'.supabase.co'}));
+  console.log('Exact approved acceptance project negative control passed; no hosted requests performed.');
   for(const ref of excluded) assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co'}));
   for(const target of ['https://www.indiancreekpsych.com','https://indiancreekpsych-fixture-ken-morris-projects.vercel.app/path','http://indiancreekpsych-fixture-ken-morris-projects.vercel.app','https://indiancreekpsych-fixture-ken-morris-projects.vercel.app.evil.test']) assert.throws(()=>config({...e,EMR_ACCEPTANCE_ORIGIN:target}));
   assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:'different'}));

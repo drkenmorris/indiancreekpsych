@@ -88,6 +88,55 @@ jobs:
           test "$(printf '%s\n' "$baseline" | cut -d '|' -f1 | sort -u | wc -l)" -eq 23
           test "$(printf '%s\n' "$baseline" | awk -F '|' '$2 == "t" { n++ } END { print n+0 }')" -eq 23
           echo 'All 23 minimum production baseline requirements passed on a clean local replay; hosted parity remains separate.'
+      - name: Exercise cross-account profile and newsletter MFA policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          # Local disposable database only. Actual RLS, simulated JWT claims.
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres <<'SQL'
+          BEGIN;
+          SET LOCAL session_replication_role = replica;
+          INSERT INTO auth.users(id,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data)
+          VALUES
+            ('00000000-0000-4000-8000-000000000501','mfa-admin@example.invalid',now(),'{}','{}'),
+            ('00000000-0000-4000-8000-000000000502','mfa-patient@example.invalid',now(),'{}','{}');
+          SET LOCAL session_replication_role = origin;
+          INSERT INTO public.profiles(id,full_name,account_type) VALUES
+            ('00000000-0000-4000-8000-000000000501','Fictional MFA Administrator','admin'),
+            ('00000000-0000-4000-8000-000000000502','Fictional MFA Patient','patient');
+          INSERT INTO public.newsletter_subscriptions(user_id,email) VALUES
+            ('00000000-0000-4000-8000-000000000501','mfa-admin@example.invalid'),
+            ('00000000-0000-4000-8000-000000000502','mfa-patient@example.invalid');
+          SET LOCAL ROLE authenticated;
+          SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000501","role":"authenticated","aal":"aal1"}',true);
+          DO $ BEGIN
+            IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000501')
+               OR EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000502')
+               OR NOT EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000501')
+               OR EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000502')
+            THEN RAISE EXCEPTION 'AAL1 administrator own-row or cross-account MFA control failed'; END IF;
+          END $;
+          SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000501","role":"authenticated","aal":"aal2"}',true);
+          DO $ BEGIN
+            IF (SELECT count(*) FROM public.profiles WHERE id IN ('00000000-0000-4000-8000-000000000501','00000000-0000-4000-8000-000000000502')) <> 2
+               OR (SELECT count(*) FROM public.newsletter_subscriptions WHERE user_id IN ('00000000-0000-4000-8000-000000000501','00000000-0000-4000-8000-000000000502')) <> 2
+            THEN RAISE EXCEPTION 'AAL2 administrator cross-account positive control failed'; END IF;
+          END $;
+          SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000502","role":"authenticated","aal":"aal1"}',true);
+          DO $ DECLARE changed integer; BEGIN
+            IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000502')
+               OR EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000501')
+               OR NOT EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000502')
+               OR EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000501')
+            THEN RAISE EXCEPTION 'Patient own-row or cross-account control failed'; END IF;
+            UPDATE public.newsletter_subscriptions SET subscribed=false WHERE user_id='00000000-0000-4000-8000-000000000502';
+            GET DIAGNOSTICS changed = ROW_COUNT;
+            IF changed <> 1 THEN RAISE EXCEPTION 'Patient own newsletter update failed'; END IF;
+          END $;
+          ROLLBACK;
+          SQL
+          echo 'Cross-account profile and newsletter MFA policies passed on local PostgreSQL; claims simulated, not genuine MFA sessions.'
       - name: Exercise actual migrated scheduler RLS on fictional local identities
         shell: bash
         run: |

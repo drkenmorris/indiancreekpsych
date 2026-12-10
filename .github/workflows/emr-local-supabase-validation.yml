@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   local-schema:
-    # Run only for the clinic's own protected EMR integration branch.
-    if: github.head_ref == 'integration/emr-prototype-production-reconcile-20261109' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number == 116 || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/emr-prototype-production-reconcile-20261109'
+    # Run only for clinic-owned PRs into EMR integration, PR #116, or exact-branch manual runs.
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 116 && github.head_ref == 'integration/emr-prototype-production-reconcile-20261109' && github.base_ref == 'main') || github.base_ref == 'integration/emr-prototype-production-reconcile-20261109')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/emr-prototype-production-reconcile-20261109')
     # Playwright 1.56.1 supports Ubuntu 24.04; ubuntu-latest has moved to 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 35

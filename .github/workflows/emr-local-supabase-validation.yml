@@ -110,21 +110,21 @@ jobs:
             ('00000000-0000-4000-8000-000000000502','mfa-patient@example.invalid');
           SET LOCAL ROLE authenticated;
           SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000501","role":"authenticated","aal":"aal1"}',true);
-          DO $ BEGIN
+          DO $mfa$ BEGIN
             IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000501')
                OR EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000502')
                OR NOT EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000501')
                OR EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000502')
             THEN RAISE EXCEPTION 'AAL1 administrator own-row or cross-account MFA control failed'; END IF;
-          END $;
+          END $mfa$;
           SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000501","role":"authenticated","aal":"aal2"}',true);
-          DO $ BEGIN
+          DO $mfa$ BEGIN
             IF (SELECT count(*) FROM public.profiles WHERE id IN ('00000000-0000-4000-8000-000000000501','00000000-0000-4000-8000-000000000502')) <> 2
                OR (SELECT count(*) FROM public.newsletter_subscriptions WHERE user_id IN ('00000000-0000-4000-8000-000000000501','00000000-0000-4000-8000-000000000502')) <> 2
             THEN RAISE EXCEPTION 'AAL2 administrator cross-account positive control failed'; END IF;
-          END $;
+          END $mfa$;
           SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000502","role":"authenticated","aal":"aal1"}',true);
-          DO $ DECLARE changed integer; BEGIN
+          DO $mfa$ DECLARE changed integer; BEGIN
             IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000502')
                OR EXISTS(SELECT 1 FROM public.profiles WHERE id='00000000-0000-4000-8000-000000000501')
                OR NOT EXISTS(SELECT 1 FROM public.newsletter_subscriptions WHERE user_id='00000000-0000-4000-8000-000000000502')
@@ -133,7 +133,7 @@ jobs:
             UPDATE public.newsletter_subscriptions SET subscribed=false WHERE user_id='00000000-0000-4000-8000-000000000502';
             GET DIAGNOSTICS changed = ROW_COUNT;
             IF changed <> 1 THEN RAISE EXCEPTION 'Patient own newsletter update failed'; END IF;
-          END $;
+          END $mfa$;
           ROLLBACK;
           SQL
           echo 'Cross-account profile and newsletter MFA policies passed on local PostgreSQL; claims simulated, not genuine MFA sessions.'

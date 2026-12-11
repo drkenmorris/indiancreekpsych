@@ -337,3 +337,41 @@ test('hosted browser preflight fails closed before any hosted request when uncon
  assert.match(result.stderr,/ERR_INVALID_URL|Invalid URL/);
  assert.doesNotMatch(result.stdout,/Hosted read-only preflight passed/);
 });
+
+
+// Execute the real shared runtime module in isolated child processes.
+// No inherited environment, credentials, network requests or hosted writes.
+test('Supabase preview runtime rejects production and wrong acceptance project',()=>{
+ const source=readFileSync(new URL('../lib/supabase/config.ts',import.meta.url),'utf8');
+ const moduleUrl='data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+ const acceptance='integration/emr-prototype-production-reconcile-20261109';
+ const valid={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:acceptance,
+  NEXT_PUBLIC_SUPABASE_URL:'https://xvxccovlvbtfunxxlksu.supabase.co',
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fictional'};
+ const run=env=>spawnSync(process.execPath,['--input-type=module','-e',
+  'await import('+JSON.stringify(moduleUrl)+')'],{env,encoding:'utf8',timeout:10000});
+ const cases=[
+  [valid,true],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:valid.NEXT_PUBLIC_SUPABASE_URL+'/'},true],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:'https://ufyopuunkprfpcprfngk.supabase.co'},false],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:'https://aibusnrivvutadigoisb.supabase.co'},false],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:'https://example.com'},false],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:'not-a-url'},false],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:'http://xvxccovlvbtfunxxlksu.supabase.co'},false],
+  [{...valid,NEXT_PUBLIC_SUPABASE_URL:valid.NEXT_PUBLIC_SUPABASE_URL+'/other'},false],
+  [{...valid,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:''},false],
+  [{...valid,VERCEL_GIT_COMMIT_REF:'legacy-preview',NEXT_PUBLIC_SUPABASE_URL:'https://aibusnrivvutadigoisb.supabase.co'},true],
+  [{...valid,VERCEL_GIT_COMMIT_REF:'legacy-preview',NEXT_PUBLIC_SUPABASE_URL:'https://ufyopuunkprfpcprfngk.supabase.co'},false],
+  [{VERCEL_ENV:'production'},true],
+  [{},true]
+ ];
+ for(const [env,allowed] of cases){
+  const result=run(env);
+  assert.ifError(result.error);
+  if(allowed)assert.equal(result.status,0,'Expected runtime configuration to be accepted');
+  else {
+   assert.notEqual(result.status,0,'Expected runtime configuration to fail closed');
+   assert.match(result.stderr,/Preview (requires explicit Supabase configuration|Supabase runtime URL is invalid|runtime requires a distinct Supabase project)|EMR acceptance runtime must use/);
+  }
+ }
+});

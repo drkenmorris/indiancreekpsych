@@ -2,7 +2,7 @@ name: EMR forward migration rehearsal
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [main]
+    branches: [main, integration/emr-prototype-production-reconcile-20261109]
     paths:
       - 'supabase/migrations/**'
       - '.github/workflows/emr-forward-migration-rehearsal.yml'
@@ -13,7 +13,14 @@ permissions:
   contents: read
 jobs:
   forward-rehearsal:
-    if: github.event.pull_request.number == 116 && github.head_ref == 'integration/emr-prototype-production-reconcile-20261109' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.pull_request.number == 116 &&
+        github.base_ref == 'main' &&
+        github.head_ref == 'integration/emr-prototype-production-reconcile-20261109') ||
+       (github.event.pull_request.number == 176 &&
+        github.base_ref == 'integration/emr-prototype-production-reconcile-20261109' &&
+        github.head_ref == 'codex/emr-acceptance-ci-isolation-20261210'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,13 +34,26 @@ jobs:
       - name: Rehearse forward-only upgrade from observed production migration ledger
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           # Schema-only approximation, not a production clone or live migration.
           # Snapshot from read-only ledger inspection on 2026-11-25 CST.
           # A changed main requires re-verification of the live ledger and baseline.
-          test "$BASE_SHA" = ba02bd4a6a63de95d6ab56269cc5523936d8c446
+          export BASE_SHA=ba02bd4a6a63de95d6ab56269cc5523936d8c446
+          # PR 176 targets integration, not production. Reconstruct the same
+          # pinned production baseline, never the integration branch's ledger.
+          test "$(git rev-parse refs/remotes/origin/main)" = "$BASE_SHA"
+          if [[ "$PR_NUMBER" == 116 ]]; then
+            test "$PR_BASE_SHA" = "$BASE_SHA"
+          elif [[ "$PR_NUMBER" == 176 ]]; then
+            git merge-base --is-ancestor "$BASE_SHA" "$PR_BASE_SHA"
+            git merge-base --is-ancestor "$PR_BASE_SHA" HEAD
+          else
+            exit 1
+          fi
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
           unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD DATABASE_URL
           sandbox="$(mktemp -d)"
           cd "$sandbox"

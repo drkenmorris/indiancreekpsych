@@ -6,8 +6,29 @@
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-// Known non-acceptance projects, including OmniCore Staging provisioned 2026-12-02.
+// Exact owner-approved isolated Indian Creek acceptance project.
+const approvedAcceptanceRef = 'xvxccovlvbtfunxxlksu';
+// Known non-acceptance projects retained for explicit negative controls.
 const excluded = new Set(['ufyopuunkprfpcprfngk','aibusnrivvutadigoisb','xqzhxzhslnysvoqlrrmf','tfhzuuwpesvqbcdybuvf','zuvquwulmijsnicqwzyd','arxwvvjrmluotskzmlgi','qtsyxxwgncraezdnhdce']);
+// Ordinary website registration creates clinical_patients.id = account_id.
+// Permit that verified identity shape only in explicitly partial clinical acceptance.
+// The distinct-chart case remains mandatory for full release acceptance.
+function registeredChartMode(e) {
+  const mode=e.EMR_ACCEPTANCE_REGISTERED_CHART_MODE;
+  assert.ok(mode===undefined||mode==='false'||mode==='true','Invalid registered-chart mode');
+  return mode==='true';
+}
+function verifySourceChartIdentity(e) {
+  const source=e.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID, chart=e.EMR_ACCEPTANCE_CHART_ID.toLowerCase();
+  if(registeredChartMode(e)) assert.equal(source,chart,'Registered chart mode requires the actual same-ID source account');
+  else assert.notEqual(source,chart,'Distinct source-account/chart fixture required unless explicitly testing ordinary registration');
+}
+function verifyRegisteredChartScope(e,{full,recurringFixture,cseqFixture}) {
+  if(registeredChartMode(e)) {
+    verifySourceChartIdentity(e);
+    assert.ok(!full&&!recurringFixture&&!cseqFixture,'Registered chart mode is partial clinical acceptance only; distinct chart remains required for full, scheduling and CSEQ acceptance');
+  }
+}
 function config(e) {
   const origin = new URL(e.EMR_ACCEPTANCE_ORIGIN);
   assert.match(origin.hostname,/^indiancreekpsych-[a-z0-9]+-ken-morris-projects\.vercel\.app$/);
@@ -19,7 +40,7 @@ function config(e) {
   assert.equal(database.protocol,'https:');
   assert.equal(database.port,'');
   const ref = /^([a-z0-9]{20})\.supabase\.co$/.exec(database.hostname)?.[1];
-  assert.ok(ref && !excluded.has(ref),'Dedicated new acceptance database required');
+  assert.equal(ref,approvedAcceptanceRef,'Exact owner-approved Indian Creek acceptance database required');
   assert.equal(ref,e.EMR_ACCEPTANCE_APPROVED_PROJECT_REF);
   assert.match(e.EMR_ACCEPTANCE_DEPLOYMENT_ID,/^dpl_[a-zA-Z0-9]+$/);
   assert.match(e.EMR_ACCEPTANCE_CLINICIAN_EMAIL,/^emr-acceptance-[a-z0-9-]+@example\.com$/);
@@ -31,6 +52,7 @@ function config(e) {
   assert.ok(/^[A-Z2-7]+=*$/i.test(e.EMR_ACCEPTANCE_TOTP_SECRET),'Invalid fixture TOTP secret');
   assert.ok(/^[a-f0-9]{40}$/.test(e.EMR_ACCEPTANCE_EXPECTED_SHA),'Expected immutable Git SHA required');
   assert.match(e.EMR_ACCEPTANCE_CHART_ID,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  if(registeredChartMode(e)) verifySourceChartIdentity(e);
   assert.match(e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION,/^[1-9][0-9]*$/);
   assert.ok(Number.isSafeInteger(Number(e.EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION)),'Expected fixture source revision must be a safe integer');
   assert.ok(typeof e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION==='string' && e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION.length<=128 && e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION.trim()===e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION && e.EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION.length>0,'Exact fixture packet version required');
@@ -103,7 +125,7 @@ function patientIsolationConfig(e) {
   assert.match(source,uuid,'Exact linked source Auth account required');
   assert.notEqual(account,source,'Patient role fixture must be different from linked intake owner');
   assert.notEqual(account,e.EMR_ACCEPTANCE_CHART_ID.toLowerCase(),'Auth account must not be the central chart ID');
-  assert.notEqual(source,e.EMR_ACCEPTANCE_CHART_ID.toLowerCase(),'Linked source account must not be the central chart ID');
+  verifySourceChartIdentity(e);
   return {email:e.EMR_ACCEPTANCE_PATIENT_EMAIL,password:e.EMR_ACCEPTANCE_PATIENT_PASSWORD,account,source};
 }
 // Bind the password exchange to the approved database and exact fictional clinician,
@@ -143,7 +165,7 @@ function reviewWriteConfig(e) {
   assert.equal(e.EMR_ACCEPTANCE_EXPECTED_REVIEWED,'false','A fresh unreviewed fictional source is required');
   verifyIsolationApproval(e);
   assert.match(e.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-  assert.notEqual(e.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID,e.EMR_ACCEPTANCE_CHART_ID.toLowerCase());
+  verifySourceChartIdentity(e);
   assert.match(e.EMR_ACCEPTANCE_FIXTURE_MARKER,/^FICTIONAL-EMR-ACCEPTANCE-[a-f0-9]{32}$/);
   return {account:e.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID,marker:e.EMR_ACCEPTANCE_FIXTURE_MARKER};
 }
@@ -1005,9 +1027,12 @@ function verifyFullHostedPlan({writeFixture,originalWrite,patientFixture,sourceF
 }
 
 if(process.argv.includes('--self-test')) {
-  const ref='abcdefghijklmnopqrst';
+  const ref=approvedAcceptanceRef;
   const e={EMR_ACCEPTANCE_ORIGIN:'https://indiancreekpsych-fixture-ken-morris-projects.vercel.app',EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co',EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_DEPLOYMENT_ID:'dpl_fixture',EMR_ACCEPTANCE_EXPECTED_SHA:'a'.repeat(40),EMR_ACCEPTANCE_CLINICIAN_EMAIL:'emr-acceptance-fictional@example.com',EMR_ACCEPTANCE_CLINICIAN_ACCOUNT_ID:'00000000-0000-4000-8000-000000000004',EMR_ACCEPTANCE_CLINICIAN_PASSWORD:'fixture',EMR_ACCEPTANCE_TOTP_SECRET:'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',EMR_ACCEPTANCE_CHART_ID:'00000000-0000-4000-8000-000000000001',EMR_ACCEPTANCE_EXPECTED_SOURCE_VERSION:'2',EMR_ACCEPTANCE_EXPECTED_PACKET_VERSION:'fixture-v1',EMR_ACCEPTANCE_EXPECTED_REVIEWED:'false'};
   assert.doesNotThrow(()=>config(e));
+  const unfamiliarRef='abcdefghijklmnopqrst';
+  assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:unfamiliarRef,EMR_ACCEPTANCE_SUPABASE_URL:'https://'+unfamiliarRef+'.supabase.co'}));
+  console.log('Exact approved acceptance project negative control passed; no hosted requests performed.');
   for(const ref of excluded) assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:ref,EMR_ACCEPTANCE_SUPABASE_URL:'https://'+ref+'.supabase.co'}));
   for(const target of ['https://www.indiancreekpsych.com','https://indiancreekpsych-fixture-ken-morris-projects.vercel.app/path','http://indiancreekpsych-fixture-ken-morris-projects.vercel.app','https://indiancreekpsych-fixture-ken-morris-projects.vercel.app.evil.test']) assert.throws(()=>config({...e,EMR_ACCEPTANCE_ORIGIN:target}));
   assert.throws(()=>config({...e,EMR_ACCEPTANCE_APPROVED_PROJECT_REF:'different'}));
@@ -1126,6 +1151,18 @@ if(process.argv.includes('--self-test')) {
   assert.throws(()=>patientIsolationConfig({...patient,EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID:patient.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID}));
   assert.throws(()=>patientIsolationConfig({...patient,EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID:patient.EMR_ACCEPTANCE_CHART_ID}));
   assert.throws(()=>patientIsolationConfig({...patient,EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID:patient.EMR_ACCEPTANCE_CHART_ID}));
+  const registered={...patient,EMR_ACCEPTANCE_REGISTERED_CHART_MODE:'true',EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID:patient.EMR_ACCEPTANCE_CHART_ID};
+  assert.doesNotThrow(()=>config(registered));
+  assert.doesNotThrow(()=>reviewWriteConfig(registered));
+  assert.doesNotThrow(()=>patientIsolationConfig(registered));
+  assert.throws(()=>config({...registered,EMR_ACCEPTANCE_REGISTERED_CHART_MODE:'yes'}));
+  assert.throws(()=>config({...registered,EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID:patient.EMR_ACCEPTANCE_SOURCE_ACCOUNT_ID}));
+  assert.throws(()=>reviewWriteConfig({...registered,EMR_ACCEPTANCE_REGISTERED_CHART_MODE:'false'}));
+  assert.throws(()=>patientIsolationConfig({...registered,EMR_ACCEPTANCE_PATIENT_ACCOUNT_ID:registered.EMR_ACCEPTANCE_CHART_ID}));
+  assert.doesNotThrow(()=>verifyRegisteredChartScope(registered,{full:false,recurringFixture:null,cseqFixture:null}));
+  for(const override of [{full:true},{recurringFixture:{}},{cseqFixture:{}}])
+    assert.throws(()=>verifyRegisteredChartScope(registered,{full:false,recurringFixture:null,cseqFixture:null,...override}));
+  console.log('11 registered same-ID chart partial acceptance guards passed; full distinct-chart acceptance unchanged; no hosted requests performed.');
   const patientReceipt=(overrides={},userOverrides={})=>({user:{id:second.account,email:second.email,...userOverrides},access_token:'e30.'+Buffer.from(JSON.stringify({sub:second.account,aal:'aal1',role:'authenticated',iss:e.EMR_ACCEPTANCE_SUPABASE_URL+'/auth/v1',...overrides})).toString('base64url')+'.fictional'});
   const checkPatientReceipt=session=>verifyPatientAuth(session,second,e.EMR_ACCEPTANCE_SUPABASE_URL);
   assert.doesNotThrow(()=>checkPatientReceipt(patientReceipt()));
@@ -1256,6 +1293,7 @@ if(process.argv.includes('--self-test')) {
   const recurringFixture=recurringBookingConfig(e);
   const cseqFixture=cseqConfig(e,sourceFixture);
   const full=process.argv.includes('--full');
+  verifyRegisteredChartScope(e,{full,recurringFixture,cseqFixture});
   if(full)verifyFullHostedPlan({writeFixture,originalWrite,patientFixture,sourceFixture,recurringFixture,cseqFixture});
   assert.ok(e.EMR_ACCEPTANCE_VERCEL_TOKEN,'Read-only Vercel API access required');
   const deploymentResponse=await fetch('https://api.vercel.com/v13/deployments/'+e.EMR_ACCEPTANCE_DEPLOYMENT_ID+'?slug=ken-morris-projects',{headers:{Authorization:'Bearer '+e.EMR_ACCEPTANCE_VERCEL_TOKEN},redirect:'error'});

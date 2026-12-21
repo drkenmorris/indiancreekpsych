@@ -13,9 +13,13 @@ test('patient draft saves structured medications, preserves old answers and relo
  const update=vi.fn((payload:{answers:IntakeAnswers})=>{saved={...saved,...payload};return query;});mocked.create.mockReturnValue({from:()=>({update})});
  const {unmount}=render(<IntakeForm userId="fictional" initial={saved} defaults={{}}/>);
  fireEvent.click(screen.getByRole('tab',{name:'6'}));
- fireEvent.change(screen.getByLabelText('Medication Status'),{target:{value:'Current'}});
+ fireEvent.change(screen.getByLabelText(/About how long/),{target:{value:'Less than 3 months'}});
  fireEvent.change(screen.getByLabelText('Medication'),{target:{value:'Fictional medication'}});
- fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+ fireEvent.change(screen.getByLabelText('Amount taken each time'),{target:{value:'One tablet'}});
+ fireEvent.change(screen.getByLabelText('Frequency'),{target:{value:'Daily'}});
+ fireEvent.change(screen.getByLabelText('Medication Allergy Status'),{target:{value:'No known medication allergies'}});
+ for(const checkbox of screen.getAllByRole('checkbox',{name:/^Not applicable —/i}))fireEvent.click(checkbox);
+ fireEvent.click(screen.getByRole('button',{name:'Save page'}));
  await screen.findByText('Draft saved securely.');
  expect(saved.answers.prior_therapists).toBe('Existing narrative');
  expect(JSON.parse(saved.answers.medication_entries)[0].medication).toBe('Fictional medication');
@@ -25,5 +29,5 @@ test('patient draft saves structured medications, preserves old answers and relo
 test('office draft uses existing token-scoped save and reload for medication entries',async()=>{
  let stored:IntakeAnswers={full_name:'Fictional Patient',date_of_birth:'1990-01-01'};
  const rpc=vi.fn(async(name:string,args:{p_answers?:IntakeAnswers})=>{if(name==='get_intake_kiosk_session')return {data:[{patient_name:'Fictional Patient',date_of_birth:'1990-01-01',answers:stored,status:'draft',expires_at:'2099-01-01'}],error:null};if(name==='save_intake_kiosk_session'){stored={...args.p_answers!};return {data:'draft',error:null};}throw Error('Unexpected RPC');});
- mocked.create.mockReturnValue({rpc});const {unmount}=render(<KioskIntake token="fictional-token"/>);await screen.findByRole('textbox',{name:/Full legal name/});fireEvent.click(screen.getByRole('button',{name:'Section 6: Medications'}));fireEvent.change(screen.getByLabelText('Medication Status'),{target:{value:'Past'}});fireEvent.change(screen.getByLabelText('Medication'),{target:{value:'Fictional medicine'}});fireEvent.click(screen.getByRole('button',{name:'Save'}));await screen.findByText('Progress saved securely.');expect(rpc).toHaveBeenCalledWith('save_intake_kiosk_session',expect.objectContaining({p_token:'fictional-token',p_answers:expect.objectContaining({medication_entries:expect.any(String)})}));unmount();render(<KioskIntake token="fictional-token"/>);await screen.findByRole('textbox',{name:/Full legal name/});fireEvent.click(screen.getByRole('button',{name:'Section 6: Medications'}));expect((screen.getByLabelText('Medication') as HTMLTextAreaElement).value).toBe('Fictional medicine');
+ mocked.create.mockReturnValue({rpc});const {unmount}=render(<KioskIntake token="fictional-token"/>);await screen.findByRole('textbox',{name:/Full legal name/});fireEvent.click(screen.getByRole('button',{name:'Section 6: Medications'}));fireEvent.change(screen.getByLabelText(/About how long/),{target:{value:'Not sure'}});fireEvent.change(screen.getByLabelText('Medication'),{target:{value:'Fictional medicine'}});fireEvent.click(screen.getByRole('button',{name:'Save'}));await screen.findByText('Progress saved securely.');expect(rpc).toHaveBeenCalledWith('save_intake_kiosk_session',expect.objectContaining({p_token:'fictional-token',p_answers:expect.objectContaining({medication_entries:expect.any(String)})}));unmount();render(<KioskIntake token="fictional-token"/>);await screen.findByRole('textbox',{name:/Full legal name/});fireEvent.click(screen.getByRole('button',{name:'Section 6: Medications'}));expect((screen.getByLabelText('Medication') as HTMLTextAreaElement).value).toBe('Fictional medicine');
 });

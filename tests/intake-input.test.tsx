@@ -27,12 +27,11 @@ test('staff preview lets people type and navigate every section without touching
  for(let i=0;i<intakeSections.length;i++){
   fireEvent.click(screen.getByRole('tab',{name:String(i+1)}));
   const count=document.querySelectorAll('.intakeFields input:not([type=checkbox]),.intakeFields select,.intakeFields textarea').length;
-  expect(count).toBe(intakeSections[i].title==='Safety and risk screening'?2:intakeSections[i].fields.filter(field=>field[2]!=='dsm-version'&&(i!==1||!field[0].startsWith('comm_'))).reduce((total,field)=>total+(field[2]==='trauma-history'?0:field[2]==='legal-routing'?24:field[2]==='treatment-history'?6:field[2]==='medications'?7:field[2]==='medical-substance'?9:1),0));
+  expect(count).toBe(intakeSections[i].title==='Safety and risk screening'?2:intakeSections[i].fields.filter(field=>field[2]!=='dsm-version'&&(i!==1||!field[0].startsWith('comm_'))).reduce((total,field)=>total+(field[2]==='trauma-history'?0:field[2]==='legal-routing'?24:field[2]==='treatment-history'?6:field[2]==='medications'?5:field[2]==='medical-substance'?9:1),0));
  }
  fireEvent.click(screen.getByRole('tab',{name:'1'}));
  expect((screen.getByRole('textbox',{name:/^Full legal name/}) as HTMLInputElement).value).toBe('Synthetic Test');
- fireEvent.click(screen.getByRole('button',{name:'Check inputs (no save)'}));
- expect(screen.getByText(/The fields are responding to input/)).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Mark page complete (preview only)'})).toHaveProperty('disabled',true);
  expect(client.create).not.toHaveBeenCalled();
 });
 
@@ -44,5 +43,5 @@ test('submitted signed questionnaire is visibly locked; preview remains independ
  }} defaults={{}}/></main>);
  expect(screen.getByText(/Signed submissions are intentionally locked/)).toBeTruthy();
  expect((screen.getByRole('textbox',{name:/^Full legal name/}) as HTMLInputElement).closest('fieldset')?.disabled).toBe(true);
- expect(screen.queryByRole('button',{name:'Save draft'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Save page'})).toBeNull();
 });

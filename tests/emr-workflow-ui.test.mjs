@@ -6,8 +6,8 @@ r=m.Repo();print(json.dumps({'pid':r.pid,'boot':m.m.process({'patientId':r.pid,'
 const library=JSON.parse(readFileSync('public/emr-assets/strengths-library.js','utf8').split(' = ')[1].trim().slice(0,-1)).items.map(x=>({...x,active:true,kind:x.type==='strength'?'strength':'challenge'}));
 await test('actual hosted forms and global navigation render against central patient transport',async()=>{
  const html=readFileSync('public/emr-assets/index.html','utf8').replace(/<script[^>]*><\/script>/g,'');const dom=new JSDOM(html,{url:'https://www.indiancreekpsych.com/emr/workspace?patient='+fixture.pid+'&module=assessment&section=assessment%3Abiopsychosocial',runScripts:'outside-only'}),w=dom.window,errors=[];
- w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLElement.prototype.scrollIntoView=function(){};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.confirm=()=>false;
- w.addEventListener('error',e=>errors.push(e.message));w.fetch=async(url,options)=>{let value;if(options?.body){const p=JSON.parse(options.body);assert.equal(p.patientId,fixture.pid);assert.equal(p.state,undefined);value={value:p.path==='/api/bootstrap'?fixture.boot:p.path.startsWith('/api/chart')?fixture.chart:{group:{name:'Permission pending',roster:[]},sessions:[]},revision:0};}else if(url==='/api/emr/patients?directory=1')value={patients:[{id:fixture.pid,demographics:{first_name:'Fictional',last_name:'Example',dob:'1990-01-02'}}]};else if(url==='/api/emr/descriptors')value={items:library};else value={me:{id:'fictional-provider',is_admin:true,profile:{first_name:'Fictional',last_name:'Provider'}}};return {ok:true,status:200,json:async()=>value};};
+ w.structuredClone=structuredClone;w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLElement.prototype.scrollIntoView=function(){};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.confirm=()=>false;
+ w.addEventListener('error',e=>errors.push(e.message));w.fetch=async(url,options)=>{let value;if(url==='/api/emr/settings')value={revision:0,settings:{preferences:{density:'comfortable',large_text:false,contrast:false},defaults:{note_template:'DAP',country:'USA',modality:'Individual'},shortcuts:[],custom_fields:[]}};else if(options?.body){const p=JSON.parse(options.body);assert.equal(p.patientId,fixture.pid);assert.equal(p.state,undefined);value={value:p.path==='/api/bootstrap'?fixture.boot:p.path.startsWith('/api/chart')?fixture.chart:{group:{name:'Permission pending',roster:[]},sessions:[]},revision:0};}else if(url==='/api/emr/patients?directory=1')value={patients:[{id:fixture.pid,demographics:{first_name:'Fictional',last_name:'Example',dob:'1990-01-02'}}]};else if(url==='/api/emr/descriptors')value={items:library};else value={me:{id:'fictional-provider',is_admin:true,profile:{first_name:'Fictional',last_name:'Provider'}}};return {ok:true,status:200,json:async()=>value};};
  for(const f of ['planner.js','navigation.js','patients.js','module-menu.js','providers.js','menu-completion.js','navigation-menus.js','strengths-library.js','strengths-builder.js','app.js','production.js','risk-assessment.js','central-directory.js'])runInContext(readFileSync('public/emr-assets/'+f,'utf8'),dom.getInternalVMContext());
  await new Promise(r=>setTimeout(r,100));assert.equal(errors.length,0,errors.join(';'));assert.match(w.document.querySelector('#chart-header').textContent,/Fictional Example/);assert.match(w.document.querySelector('#main-modules').textContent,/Administration/);assert.match(w.document.querySelector('#content').textContent,/Current Symptom Checklist/,'original BPS initial page must render');
  assert.equal(w.document.querySelector('[data-bps-intake-review]')?.getAttribute('href'),'/emr/bps-intake?patient='+fixture.pid+'&bps_page=symptoms','clinician can open the protected 21-section intake and return to the same original BPS tab');assert.ok(w.document.querySelector('#home-quick-menu button[data-quick-action="patients"]'),'original Find/Add Patient menu retained');assert.equal(w.document.querySelector('#provider-login'),null,'no synthetic provider login');
@@ -15,7 +15,14 @@ await test('actual hosted forms and global navigation render against central pat
  const menuLabels=id=>Array.from(w.document.querySelector(id).querySelectorAll('nav button,nav a')).map(node=>node.textContent.trim());
  assert.deepEqual(menuLabels('#home-quick-menu'),['Logout','Find/Add Patient','Appointment Scheduler','Manage Treatment Planners','Weekly Therapist Schedule']);
  assert.deepEqual(menuLabels('#provider-quick-menu'),['Provider Assignment','Provider Information','Assigned Patients List','Patient Overview','Patient Questionnaire Assignment','Patient Session Check-in','Billing']);
- assert.deepEqual(Array.from(w.document.querySelectorAll('#main-modules button')).map(node=>node.textContent),['Personal Data','Patient Assessments','Treatment Plan','Progress','Prognosis/Utilization Review','Prognosis','Discharge','Appointment Scheduler','Reports','System Settings','Administration']);
+ assert.deepEqual(Array.from(w.document.querySelectorAll('#main-modules button')).map(node=>node.textContent),['Personal Data','Patient Assessments','Treatment Plan','Progress','Groups','Prognosis/Utilization Review','Discharge','Appointment Scheduler','Reports','System Settings','Administration']);
+
+ runInContext("chooseSection('notes','planner');render();",dom.getInternalVMContext());
+ const progressSummary=new URL(w.document.querySelector('#progress-plan-summary').src);
+ assert.equal(progressSummary.pathname,'/emr/individual-progress-planner');
+ assert.equal(progressSummary.searchParams.get('patient'),fixture.pid);
+ assert.equal(progressSummary.searchParams.get('embedded'),'1');
+ assert.match(w.document.querySelector('#tabs').textContent,/Individual Progress Notes Planner/);
 
  // Linked prototype menu pages must resolve to real protected clinic services,
  // never synthetic appointment/provider data or separately saved demo accounts.
@@ -26,7 +33,18 @@ await test('actual hosted forms and global navigation render against central pat
  assert.equal(w.document.querySelector('#content a[href="/emr/patients"]')?.getAttribute('href'),'/emr/patients','central directory replaces synthetic assigned patient list');
  assert.equal(w.document.querySelector('#assigned-patient-results'),null,'no demo chart lookup is rendered');
  runInContext("chooseSection('personal','assigned_provider');render();",dom.getInternalVMContext());
- assert.match(w.document.querySelector('#content').textContent,/Fictional provider accounts are disabled/);
+ assert.ok(w.document.querySelector('#content [data-submenu="plan:modality"]'));
+ runInContext("chooseSection('plan','modality');render();",dom.getInternalVMContext());
+ const modalityUrl=new URL(w.document.querySelector('iframe[title="Treatment Plan Modality"]').src);
+ assert.equal(modalityUrl.pathname,'/emr/treatment-modality');
+ assert.equal(modalityUrl.searchParams.get('patient'),fixture.pid);
+ w.document.querySelector('[data-submenu="plan:approach"]').click();
+ const approachUrl=new URL(w.document.querySelector('iframe[title="Treatment Plan Approach"]').src);
+ assert.equal(approachUrl.searchParams.get('patient'),fixture.pid);
+ assert.equal(approachUrl.searchParams.get('section'),'approach');
+ assert.doesNotMatch(w.document.querySelector('#content').textContent,/Select library problems/);
+ w.document.querySelector('[data-submenu="plan:goals"]').click();
+ assert.equal(new URL(w.document.querySelector('iframe[title="Patient Treatment Plan"]').src).searchParams.get('step'),'Goals');
  assert.equal(w.document.querySelector('#module-section-form'),null,'no provider assignment can be saved against a fictitious identity');
 
 
@@ -41,15 +59,31 @@ await test('actual hosted forms and global navigation render against central pat
   assert.equal(input.value,'',name+' must not contain prewritten synthetic clinical facts');
  }
  fixture.chart.records.push({id:'fictional-assessment-for-form-test',kind:'assessment',created:'2026-11-10T00:00:01.000Z',problems:[]});
- runInContext("chooseSection('plan','problems');render();",dom.getInternalVMContext());
- for(const name of ['diagnosis','treatment_approaches','response_to_treatment','homework','review_date']){
-  const input=w.document.querySelector('#content [name="'+name+'"]');
-  assert.ok(input,'original treatment-plan field '+name+' should render');
-  assert.equal(input.value,'',name+' must require explicit clinical entry, not a synthetic default');
+ for(const [key,step] of [['problems','Problems'],['definitions','Definitions'],['goals','Goals'],['objectives','Objectives/Planned Interventions']]){
+  runInContext(`chooseSection('plan','${key}');render();`,dom.getInternalVMContext());
+  const link=w.document.querySelector('#patient-plan-editor');
+  assert.ok(link);
+  const target=new URL(link.src);
+  assert.equal(target.searchParams.get('patient'),fixture.pid);
+  assert.equal(target.searchParams.get('step'),step);
+  assert.equal(target.searchParams.get('embedded'),'1');
+  assert.equal(w.document.querySelector('#plan-hierarchy'),null);
  }
+ runInContext("chooseSection('plan','diagnosis');render();",dom.getInternalVMContext());
+ const diagnosisUrl=new URL(w.document.querySelector('iframe[title="Patient Diagnosis"]').src);
+ assert.equal(diagnosisUrl.pathname,'/emr/diagnosis');
+ assert.equal(diagnosisUrl.searchParams.get('patient'),fixture.pid);
+ assert.doesNotMatch(w.document.querySelector('#content').textContent,/Select library problems/);
+ runInContext("chooseSection('plan','response');render();",dom.getInternalVMContext());
+ const responseUrl=new URL(w.document.querySelector('iframe[title="Treatment Plan Response"]').src);
+ assert.equal(responseUrl.pathname,'/emr/treatment-response');
+ assert.equal(responseUrl.searchParams.get('patient'),fixture.pid);
+ assert.equal(responseUrl.searchParams.get('embedded'),'1');
+ assert.equal(w.document.querySelector('[name="response_to_treatment"]'),null,'Response uses its protected patient editor instead of the legacy plan narrative');
  fixture.chart.records.splice(-2,2);
- for(const [module,key,text] of [['personal','insurance','Insurance information'],['assessment','biopsychosocial','Current Symptom Checklist'],['notes','record_history','Record history']]){runInContext(`chooseSection(${JSON.stringify(module)},${JSON.stringify(key)});render();`,dom.getInternalVMContext());await new Promise(r=>setTimeout(r,20));assert.match(w.document.querySelector('#content').textContent,new RegExp(text,'i'));}
+ for(const [module,key,text] of [['personal','insurance','Insurance information'],['assessment','biopsychosocial','Current Symptom Checklist']]){runInContext(`chooseSection(${JSON.stringify(module)},${JSON.stringify(key)});render();`,dom.getInternalVMContext());await new Promise(r=>setTimeout(r,20));assert.match(w.document.querySelector('#content').textContent,new RegExp(text,'i'));}
  assert.equal(w.document.querySelectorAll('[aria-label="Linked 21-section intake biopsychosocial review"]').length,0,'no extra panel added to the original BPS layout');
+ runInContext("activeSection=null;view='history';mainModule='notes';render();",dom.getInternalVMContext());assert.match(w.document.querySelector('#content').textContent,/Record history/i,'existing direct history access retains records');assert.equal(w.document.querySelector('[data-submenu=\"notes:record_history\"]'),null,'Record History is removed from Progress options');
  await runInContext('refreshRegistry()',dom.getInternalVMContext());
  assert.match(w.document.querySelector('#directory-rows').textContent,/Example, Fictional/);
  assert.equal(w.document.querySelector('[data-registry-action="delete"]').disabled,false,'central directory deletion is available');
@@ -131,13 +165,13 @@ await test('actual hosted forms and global navigation render against central pat
 await test('unselected workspace opens actual empty forms and checkboxes without selecting or saving a patient',async()=>{
  const html=readFileSync('public/emr-assets/index.html','utf8').replace(/<script[^>]*><\/script>/g,'');
  const dom=new JSDOM(html,{url:'https://www.indiancreekpsych.com/emr/workspace',runScripts:'outside-only'}),w=dom.window,errors=[],writes=[];
- w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLElement.prototype.scrollIntoView=function(){};
+ w.structuredClone=structuredClone;w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLElement.prototype.scrollIntoView=function(){};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  w.addEventListener('error',event=>errors.push(event.message));
  w.fetch=async(url,options)=>{let value;
   if(url==='/api/emr/workflow'&&options?.body){const body=JSON.parse(options.body);assert.equal(body.patientId,'');assert.equal(body.path,'/api/blank-workspace');assert.equal(body.method,'GET');value={value:fixture.blank,revision:0};}
   else if(url==='/api/emr/descriptors')value={items:library};
-  else if(url==='/api/emr/workflow')value={me:{id:'fictional-provider',is_admin:true,profile:{first_name:'Fictional',last_name:'Provider'}}};
+  else if(url==='/api/emr/settings')return {ok:true,json:async()=>({revision:0,settings:{preferences:{density:'comfortable',large_text:false,contrast:false},defaults:{note_template:'DAP',country:'USA',modality:'Individual'},shortcuts:[],custom_fields:[]}})};else if(url==='/api/emr/workflow')value={me:{id:'fictional-provider',is_admin:true,profile:{first_name:'Fictional',last_name:'Provider'}}};
   else {writes.push(url);throw Error('Unexpected patient access '+url);}
   return {ok:true,status:200,json:async()=>value};
  };
@@ -152,7 +186,7 @@ await test('unselected workspace opens actual empty forms and checkboxes without
  assert.equal(runInContext("selectedPatientWorkspaceUrl("+JSON.stringify(fixture.pid)+")",dom.getInternalVMContext()),'/emr/workspace?patient='+fixture.pid+'&module=notes&section=notes%3Aplanner','other clinical destinations remain intact');
 
  assert.ok(w.document.querySelector('input[name="first_name"]'),'demographics fields available without a patient');
- for(const [module,key] of [['assessment','biopsychosocial'],['notes','planner'],['plan','problems'],['prognosis','prognosis'],['discharge','details']]){
+ for(const [module,key] of [['assessment','biopsychosocial'],['notes','planner'],['prognosis','prognosis'],['discharge','details']]){
   runInContext(`chooseSection(${JSON.stringify(module)},${JSON.stringify(key)});render();`,dom.getInternalVMContext());
   if(module==='assessment')assert.equal(w.document.querySelector('[data-bps-intake-review]'),null,'unbound blank BPS cannot open linked patient intake');
   assert.ok(w.document.querySelectorAll('#content input,#content textarea,#content select').length>0,module+' has actual form controls');
@@ -160,6 +194,8 @@ await test('unselected workspace opens actual empty forms and checkboxes without
    if(['checkbox','radio'].includes(field.type))assert.equal(field.checked,false);else assert.equal(field.value,'',field.name+' has no sample value');
   }
  }
+ runInContext("chooseSection('plan','problems');render();",dom.getInternalVMContext());
+ assert.ok(w.document.querySelector('[data-open-plan-patient]'));
  await assert.rejects(runInContext("api('/api/save',{method:'POST',body:'{}'})",dom.getInternalVMContext()),/Select a patient/);
  assert.deepEqual(writes,[]);assert.equal(errors.length,0,errors.join(';'));dom.window.close();
 });

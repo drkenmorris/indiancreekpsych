@@ -19,7 +19,7 @@ openDirectory=function(){safeNavigate(async()=>{try{await refreshRegistry();cons
 function selectedPatientWorkspaceUrl(id){
  // Patient selection preserves the clinician's original clinical form/subpage.
  // The caller checks the central UUID, never a matching name or demo account.
- const section=activeSection?.definition?activeSection:null;
+ const section=activeSection?.key==='patient_directory'?{module:'personal',key:'demographics',definition:findMenuSection('personal','demographics')}:activeSection?.definition?activeSection:null;
  const query=new URLSearchParams({patient:id,module:section?.definition[2]||'assessment'});
  query.set('section',section?section.module+':'+section.key:'assessment:biopsychosocial');
  if(section?.module==='assessment'&&section.key==='biopsychosocial'){
@@ -61,17 +61,17 @@ api=function(path,options){
 };
 const originalCentralStart=startClinicalWorkspace;
 startClinicalWorkspace=async function(){
- if(initialPatient()){blankWorkspace=false;const opened=await originalCentralStart(false);setNavigationExpanded(true);return opened;}
+ if(initialPatient()){blankWorkspace=false;const opened=await originalCentralStart(false);setNavigationExpanded(true);if(opened!==false&&new URLSearchParams(location.search).get('directory')==='1')openDirectory();return opened;}
  try{
   const empty=await api('/api/blank-workspace');
   boot=empty.boot;chart=empty.chart;groupState=empty.groups;patientId='';blankWorkspace=true;
-  if(activeSection)view=activeSection.definition[2];setNavigationExpanded(true);render();return true;
+  if(activeSection)view=activeSection.definition[2];setNavigationExpanded(true);render();if(new URLSearchParams(location.search).get('directory')==='1')openDirectory();return true;
  }catch(error){message(error.message,true);return false;}
 };
 const originalCentralRender=render;
 render=function(){
  const result=originalCentralRender();
- if(blankWorkspace&&chart){
+ if(blankWorkspace&&chart&&!['settings','administration'].includes(activeSection?.module)){
   document.querySelector('.local-status').textContent='Blank workspace · not saved';
   $('#chart-header').innerHTML='<section class="patient-header"><div><h2>No patient selected</h2><p>Choose a patient when you are ready to save.</p></div></section>';
   $('#content').querySelectorAll('input,textarea,select').forEach(input=>{
@@ -85,7 +85,7 @@ render=function(){
 };
 // Blank forms are available for inspection/editing; they can never write an unbound chart.
 document.addEventListener('submit',event=>{
- if(!blankWorkspace||!event.target.closest('#content'))return;
+ if(!blankWorkspace||!event.target.closest('#content')||event.target.matches('#preferences-form,#defaults-form,#shortcuts-form,#custom-field-form'))return;
  event.preventDefault();event.stopImmediatePropagation();message('Select a patient before saving clinical records.',true);
 },true);
 // The menu names/order stay identical to the demo; logout uses the clinic session.
@@ -131,6 +131,7 @@ initProviderUI=async function(){
   providerMe=identity.me;
   providerPractice={name:'Indian Creek Psychological Services',type:'Clinical practice'};
   providerInfo=null;
+  await loadCentralSettings();
   const opened=await startClinicalWorkspace();
   if(opened===false)message('The protected chart could not be opened. No patient was changed or saved.',true);
  }catch(error){
@@ -147,8 +148,11 @@ initProviderUI=async function(){
 const clinicOriginalModuleSectionView=moduleSectionView;
 moduleSectionView=function(){
  const section=activeSection?.module+':'+activeSection?.key;
+ if(section==='notes:group_notes')return patientId?'<div id="patient-group-notes-page" class="centralEmr" data-patient-id="'+esc(patientId)+'"><p role="status">Loading individual group session notes…</p></div>':'<section class="card"><h2>Individual Group Session Notes</h2><p>Select a patient using Find/Add Patient to open individual group notes.</p></section>';
+ if(section==='notes:objective_rating')return patientId?`<div id="patient-soap-page" class="centralEmr" data-patient-id="${esc(patientId)}"><p role="status">Loading SOAP Notes…</p></div>`:'<section class="card"><h2>SOAP Notes</h2><p>Select a patient using Home → Find/Add Patient to enter SOAP notes.</p></section>';
  if(section==='administration:weekly_schedule')return '<section class="card"><h2>Weekly Therapist Schedule</h2><p>The clinic appointment scheduler is the source of booked and recurring appointments. No separate fictional calendar is shown or edited here.</p><p><a class="button-link" href="/appointments">Open actual clinic appointments and calendar</a></p></section>';
  if(section==='administration:assigned_patients')return '<section class="card"><h2>Assigned Patients List</h2><p>Open the protected central patient directory to find existing patient records. This page does not infer clinician assignments from prototype provider accounts.</p><p><a class="button-link" href="/emr/patients">Open central patient directory</a></p></section>';
+ if(section==='personal:assigned_provider'&&patientId)return `<section class="card"><h2>Assigned Provider</h2><p>Set the therapist assigned to this chart in Modality.</p><button type="button" data-submenu="plan:modality">Open Modality</button></section>`;
  if(section==='personal:assigned_provider')return '<section class="card"><h2>Assigned Provider</h2><p>Clinic provider roles and assignments must be verified through existing administrator access. Fictional provider accounts are disabled; no assignment can be made from a prototype account.</p><p><a class="button-link" href="/emr/patients">Review patient chart in central directory</a></p></section>';
  return clinicOriginalModuleSectionView();
 };
@@ -164,7 +168,33 @@ bindCompletedPanels=function(){
 // patient-bound storage; a workspace preview signature does not sign those notes.
 const originalAttestationNotesView=notesView;
 notesView=function(){
+ if(!blankWorkspace&&patientId&&activeSection?.module==='notes'&&activeSection.key==='amendments')return '<div id="patient-amendments-page" class="centralEmr" data-patient-id="'+encodeURIComponent(patientId)+'"><p role="status">Loading this patient’s note and amendment forms…</p></div>';
  const original=originalAttestationNotesView();
  if(blankWorkspace||!patientId)return original;
- return '<section class="card"><h2>Saved clinical notes and author attestations</h2><p><a href="/emr/patients?patient='+encodeURIComponent(patientId)+'">Open this patient’s individual and group progress notes</a></p><p>Record and attest reviewed clinical notes in the central chart. The original workspace forms remain below; their preview signatures are separate.</p></section>'+original;
+ const summary=activeSection?.module==='notes'&&activeSection.key==='planner'?'<section class="card"><iframe id="progress-plan-summary" title="Patient problems and planned interventions" src="/emr/individual-progress-planner?patient='+encodeURIComponent(patientId)+'&amp;embedded=1"></iframe></section>':'';
+ return summary+'<section class="card"><h2>Saved clinical notes and author attestations</h2><p><a href="/emr/patients?patient='+encodeURIComponent(patientId)+'">Open this patient’s individual and group progress notes</a></p><p>Record and attest reviewed clinical notes in the central chart. The original workspace forms remain below; their preview signatures are separate.</p></section>'+original;
 };
+
+// Only account-scoped, server-confirmed settings are used in the central EMR.
+// Existing browser demo configuration is retained locally, never silently imported.
+let centralSettings={preferences:{density:'comfortable',large_text:false,contrast:false},defaults:{note_template:'DAP',country:'USA',modality:'Individual'},shortcuts:['personal','schedule','reports'],custom_fields:[]};
+let centralSettingsRevision=0;
+async function loadCentralSettings(){
+ const response=await fetch('/api/emr/settings',{cache:'no-store',credentials:'same-origin'});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'Account settings unavailable.');
+ centralSettings=data.settings;centralSettingsRevision=data.revision;template=centralSettings.defaults.note_template;
+}
+readDemoSettings=function(){return structuredClone(centralSettings);};
+saveDemoSettings=async function(patch){
+ const settings={...centralSettings,...patch};
+ const response=await fetch('/api/emr/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:centralSettingsRevision,settings})});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'Account settings were not saved.');
+ centralSettings=data.settings;centralSettingsRevision=data.revision;return readDemoSettings();
+};
+
+// Personal Data and Home share the same guarded Find/Add Patient directory.
+document.addEventListener('click',event=>{
+ if(!event.target.closest('[data-submenu="personal:patient_directory"]'))return;
+ event.preventDefault();event.stopImmediatePropagation();
+ if(providerMe&&providerMe.account_type!=='File maintenance')openDirectory();
+},true);

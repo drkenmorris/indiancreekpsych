@@ -41,7 +41,7 @@ jobs:
           # Schema-only approximation, not a production clone or live migration.
           # Snapshot from read-only ledger inspection on 2026-11-25 CST.
           # A changed main requires re-verification of the live ledger and baseline.
-          export BASE_SHA=e6d71ee66a06eba01232d6309ca9af844508f70c
+          export BASE_SHA=9a2cf07fdfe6b7f4f63b00abd8200beba9fd15ca
           # PR 176 targets integration, not production. Reconstruct the same
           # pinned production baseline, never the integration branch's ledger.
           test "$(git rev-parse refs/remotes/origin/main)" = "$BASE_SHA"

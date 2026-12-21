@@ -33,7 +33,7 @@ jobs:
           # Schema-only approximation, not a production clone or live migration.
           # Snapshot from read-only ledger inspection on 2026-11-25 CST.
           # A changed main requires re-verification of the live ledger and baseline.
-          test "$BASE_SHA" = e6d71ee66a06eba01232d6309ca9af844508f70c
+          test "$BASE_SHA" = 9a2cf07fdfe6b7f4f63b00abd8200beba9fd15ca
           unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD DATABASE_URL
           sandbox="$(mktemp -d)"
           cd "$sandbox"

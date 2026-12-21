@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen} from '@testing-library/react';
-import {intakeSections} from '../lib/patient/intake';
+import {clinicalContextIntakeSections} from '../lib/patient/intake';
 
 const client=vi.hoisted(()=>({create:vi.fn()}));
 vi.mock('@/lib/supabase/client',()=>({createClient:client.create}));
@@ -24,10 +24,10 @@ test('staff preview lets people type and navigate every section without touching
  expect(screen.getByText('Consent to Counseling and Informed Treatment')).toBeTruthy();
  expect(document.querySelector('.legalDocumentFullText')).not.toBeNull();
  expect(document.querySelector('.legalDocumentFullText')?.hasAttribute('open')).toBe(true);
- for(let i=0;i<intakeSections.length;i++){
+ for(let i=0;i<clinicalContextIntakeSections.length;i++){
   fireEvent.click(screen.getByRole('tab',{name:String(i+1)}));
   const count=document.querySelectorAll('.intakeFields input:not([type=checkbox]),.intakeFields select,.intakeFields textarea').length;
-  expect(count).toBe(intakeSections[i].title==='Safety and risk screening'?2:intakeSections[i].fields.filter(field=>field[2]!=='dsm-version'&&(i!==1||!field[0].startsWith('comm_'))).reduce((total,field)=>total+(field[2]==='trauma-history'?0:field[2]==='legal-routing'?24:field[2]==='treatment-history'?6:field[2]==='medications'?5:field[2]==='medical-substance'?9:1),0));
+  expect(count).toBe(clinicalContextIntakeSections[i].title==='Safety and risk screening'?2:clinicalContextIntakeSections[i].fields.filter(field=>field[2]!=='dsm-version'&&(i!==1||!field[0].startsWith('comm_'))).reduce((total,field)=>total+(field[2]==='trauma-history'?0:field[2]==='legal-routing'?24:field[2]==='treatment-history'?6:field[2]==='medications'?5:field[2]==='medical-substance'?9:1),0));
  }
  fireEvent.click(screen.getByRole('tab',{name:'1'}));
  expect((screen.getByRole('textbox',{name:/^Full legal name/}) as HTMLInputElement).value).toBe('Synthetic Test');

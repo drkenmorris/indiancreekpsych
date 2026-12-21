@@ -1,3 +1,13 @@
+// Defense in depth: preview build validation is not a substitute for the
+// server's runtime configuration. Never silently fall back to production
+// when a preview runtime is missing either explicit public setting.
+if (process.env.VERCEL_ENV === "preview") {
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
+      !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()) {
+    throw new Error("Preview requires explicit Supabase configuration at runtime.");
+  }
+}
+
 export const supabaseUrl =
   process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://ufyopuunkprfpcprfngk.supabase.co";
 

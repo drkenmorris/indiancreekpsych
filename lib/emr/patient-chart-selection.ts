@@ -15,3 +15,7 @@ export function patientChartUrl(url:string,id:string|null){
  if(previous!==id){next.searchParams.delete('review');next.hash='';}
  return next.pathname+next.search+next.hash;
 }
+// Undefined is initial verification; null is explicit new-chart mode. Empty is an invalid supplied target.
+export function canSavePatientChart(target:string|null|undefined,selectedId:string|null):boolean{
+ return target===null?selectedId===null:typeof target==='string'&&target.length>0&&target===selectedId;
+}

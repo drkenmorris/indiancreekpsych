@@ -24,3 +24,14 @@ export function routeSection(path:string,section?:string){
  };
  return routes[path]??['personal','demographics'];
 }
+
+// Direct chart destinations belong to the shared left sidebar, not the work-area header.
+export function patientRecordToolLinks(patient?:string):[string,string][]{return [
+ ['Manage Treatment Planner',emrPageLink('/emr/treatment-planners',patient)],
+ ['Group sessions and attendance',emrPageLink('/emr/groups',patient)],
+ ['Manage shared Strengths / Challenges table','/emr/descriptor-library'],
+ ['Account','/account'],
+ ['Assessment library','/clinical-tests'],
+ ['Patient intake records','/admin/intakes'],
+ ['Assign assessments',emrPageLink('/admin/assign-test',patient)],
+];}

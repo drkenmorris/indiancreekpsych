@@ -2,6 +2,9 @@
 // to use the application's historical production Supabase defaults.
 // Production configuration and local disposable CI are not changed.
 import assert from 'node:assert/strict';
+const acceptanceBranch = 'integration/emr-prototype-production-reconcile-20261109';
+const acceptanceHost = 'xvxccovlvbtfunxxlksu.supabase.co';
+const correctionBranch = 'codex/emr-acceptance-ci-isolation-20261210';
 const productionHost = 'ufyopuunkprfpcprfngk.supabase.co';
 // Do not allow a clinic preview to use databases owned by another application.
 // The existing legacy clinic preview may still build for read-only inspection;
@@ -15,6 +18,8 @@ const unrelatedHosts = new Set([
 ]);
 function assertPreviewIsolation(env) {
   if (env.VERCEL_ENV !== 'preview') return;
+  // The review-only correction branch has no hosted database authorization.
+  if (env.VERCEL_GIT_COMMIT_REF === correctionBranch) throw new Error('Review-only branch: hosted preview is intentionally disabled.');
   const key = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const raw = env.NEXT_PUBLIC_SUPABASE_URL;
   if (!raw?.trim() || !key?.trim()) throw new Error('Preview requires explicit Supabase URL and publishable key.');
@@ -24,6 +29,9 @@ function assertPreviewIsolation(env) {
       url.pathname !== '/' || url.search || url.hash ||
       !/^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname) || (url.hostname === productionHost || unrelatedHosts.has(url.hostname))) {
     throw new Error('Preview must target a distinct hosted Supabase project.');
+  }
+  if (env.VERCEL_GIT_COMMIT_REF === acceptanceBranch && url.hostname !== acceptanceHost) {
+    throw new Error('EMR acceptance must use its explicitly authorized Supabase project.');
   }
   // NEXT_PUBLIC variables are embedded in browser bundles. Never accept a
   // service-role/secret key here. Legacy anon JWTs must also match the URL ref.
@@ -63,5 +71,10 @@ assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_PUBLI
 assert.throws(() => assertPreviewIsolation({...valid, NEXT_PUBLIC_SUPABASE_URL: 'https://shortref.supabase.co'}));
 assert.doesNotThrow(() => assertPreviewIsolation({ VERCEL_ENV: 'production' }));
 assert.doesNotThrow(() => assertPreviewIsolation({}));
+const exactAcceptance = { ...valid, VERCEL_GIT_COMMIT_REF: acceptanceBranch, NEXT_PUBLIC_SUPABASE_URL: 'https://' + acceptanceHost };
+assert.doesNotThrow(() => assertPreviewIsolation(exactAcceptance));
+assert.throws(() => assertPreviewIsolation({ ...exactAcceptance, NEXT_PUBLIC_SUPABASE_URL: valid.NEXT_PUBLIC_SUPABASE_URL }));
+assert.throws(() => assertPreviewIsolation({ ...exactAcceptance, NEXT_PUBLIC_SUPABASE_URL: 'https://aibusnrivvutadigoisb.supabase.co' }));
+assert.throws(() => assertPreviewIsolation({ ...exactAcceptance, VERCEL_GIT_COMMIT_REF: correctionBranch }));
 assertPreviewIsolation(process.env);
-console.log('Preview isolation guard: twenty-three configuration checks passed.');
+console.log('Preview isolation guard: twenty-seven configuration checks passed.');

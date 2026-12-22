@@ -5,5 +5,10 @@
     "api/emr_engine.py": {
       "includeFiles": "emr_engine/**"
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "codex/emr-acceptance-ci-isolation-20261210": false
+    }
   }
 }

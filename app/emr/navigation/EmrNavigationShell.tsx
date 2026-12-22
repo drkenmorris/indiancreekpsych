@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {usePathname,useSearchParams} from 'next/navigation';
-import {menus,workspaceLink,emrPageLink,routeSection} from './links';
+import {menus,workspaceLink,emrPageLink,routeSection,patientRecordToolLinks} from './links';
 import {uuid} from '@/lib/emr/demographics';
 import './navigation.css';
 function QuickMenu({label,children}:{label:string;children:ReactNode}){
@@ -38,6 +38,7 @@ export default function EmrNavigationShell({children,providerName}:{children:Rea
    <div className="emrProviderBadge"><p>Active Provider</p><strong>{providerName}</strong></div>
    <button type="button" className="emrMenuSwitch" role="switch" aria-checked={expanded} aria-expanded={expanded} aria-controls="emr-page-navigation" onClick={()=>setExpanded(value=>!value)}><span aria-hidden="true"/>Workspace Menu/{expanded?'On':'Off'}</button>
    <div id="emr-page-navigation" hidden={!expanded}><section><h2>Module Options</h2><h3>{menus.modules[module]?.[0]}</h3><nav aria-label="Current module options">{(menus.sections[module]??[]).map(([key,label])=><a key={key} href={workspaceLink(module,key,patient,selectedGroup)} aria-current={module===initialModule&&key===activeKey?'page':undefined}>{label}</a>)}{module==='schedule'&&<a href={link('schedule')}>Appointment Scheduler</a>}</nav></section>
+   {pathname==='/emr/patients'&&<section><h2>Patient record tools</h2><nav aria-label="Patient record tools">{patientRecordToolLinks(patient).map(([label,href])=><a key={label} href={href}>{label}</a>)}</nav></section>}
    <section className="emrMainModules"><h2>Main Modules</h2><nav aria-label="Main EMR modules">{Object.entries(menus.modules).map(([key,[label]])=><button type="button" key={key} aria-pressed={key===module} onClick={()=>setModule(key)}>{label}</button>)}</nav></section></div>
   </aside><div className="emrPageContent" id="emr-page-content" tabIndex={0} aria-label="EMR page content">{error&&<p role="alert">{error}</p>}{children}</div></div>
   <footer className="emrPageFooter"><nav aria-label="Workspace navigation"><a href="/">Home</a><a href="/account">Account</a><QuickMenu label="Administrator sections"><a href="/">Main website</a><a href="/clinical-tests">Psychological testing</a><a href={'/emr/workspace?module=billing'+(patient?'&patient='+encodeURIComponent(patient):'')}>Billing module</a><a href="/appointments">Scheduling and calendar</a><a href={link('assessment','biopsychosocial')}>EMR workspace</a><a href="/admin/questionnaires">Patient questionnaires</a><a href="/account">Account and security</a></QuickMenu><a href="/privacy">HIPAA Privacy Notice</a></nav><div><span>15022 W. 128th St., Olathe, KS 66062</span><span>(913) 353-6116</span></div></footer>

@@ -5,5 +5,10 @@
     "api/emr_engine.py": {
       "includeFiles": "emr_engine/**"
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "codex/fix-emr-patient-navigation-20261221": false
+    }
   }
 }
